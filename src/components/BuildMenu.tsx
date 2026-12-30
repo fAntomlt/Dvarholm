@@ -36,6 +36,7 @@ const BUILDING_PREVIEW: Record<BuildingType, string> = {
   lumber_camp: '/assets/sprites/lumber_camp.png',
   quarry: '/assets/sprites/quarry.png',
   granary: '/assets/sprites/granary.png',
+  watchtower: '/assets/sprites/keep_lv1.png',
 };
 
 /** Hand-painted isometric sprite previews for husbandry pens & orchards */

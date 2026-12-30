@@ -65,6 +65,7 @@ interface IsometricEstateProps {
   onMoveEntityTo: (entity: MovingEntity, gridX: number, gridY: number) => void;
   onPlaceItemAt: (item: PlacingItem, gridX: number, gridY: number) => void;
   onOpenPetitioner: () => void;
+  onOpenSettler: () => void;
   onOpenCaravan: () => void;
 }
 
@@ -209,6 +210,7 @@ export function IsometricEstate({
   onMoveEntityTo,
   onPlaceItemAt,
   onOpenPetitioner,
+  onOpenSettler,
   onOpenCaravan,
 }: IsometricEstateProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -232,6 +234,7 @@ export function IsometricEstate({
     onMoveEntityTo,
     onPlaceItemAt,
     onOpenPetitioner,
+    onOpenSettler,
     onOpenCaravan,
   });
   const processedFxIds = useRef<Set<number>>(new Set());
@@ -253,6 +256,7 @@ export function IsometricEstate({
     onMoveEntityTo,
     onPlaceItemAt,
     onOpenPetitioner,
+    onOpenSettler,
     onOpenCaravan,
   };
 
@@ -281,6 +285,14 @@ export function IsometricEstate({
       legL: Graphics | null;
       legR: Graphics | null;
       scrollBadge: Graphics | null;
+    } | null = null;
+    let settlerWalk: {
+      id: string;
+      gx: number;
+      gy: number;
+      targetGx: number;
+      targetGy: number;
+      container: Container | null;
     } | null = null;
 
     const worldContainer = new Container();
@@ -876,7 +888,7 @@ export function IsometricEstate({
       iconTex: Texture | undefined,
       yOffset: number,
       phaseSeed: number,
-      drawScroll = false,
+      badgeKind: 'none' | 'scroll' | 'settler' = 'none',
     ): Container {
       const pin = new Container();
       pin.position.set(0, yOffset);
@@ -884,13 +896,19 @@ export function IsometricEstate({
       // Downward pointer triangle connecting pin visually to the object below
       bg.poly([-6, 12, 6, 12, 0, 22]).fill({ color: rimColor });
       bg.circle(0, 0, 17).fill({ color: 0x1d120a, alpha: 0.94 }).stroke({ color: rimColor, width: 2.4 });
-      if (drawScroll) {
+      if (badgeKind === 'scroll') {
         bg.roundRect(-8, -6, 16, 12, 2).fill({ color: 0xf7e6be }).stroke({ color: 0xd99b26, width: 1.5 });
         bg.moveTo(-5, -2).lineTo(5, -2).stroke({ color: 0x7a5229, width: 1.4 });
         bg.moveTo(-5, 2).lineTo(3, 2).stroke({ color: 0x7a5229, width: 1.4 });
+      } else if (badgeKind === 'settler') {
+        // Crisp medieval cottage-roof & doorway crest for arriving settlers
+        bg.poly([0, -9, 9, -1, 6, -1, 6, 7, -6, 7, -6, -1, -9, -1])
+          .fill({ color: 0xdff7e3 })
+          .stroke({ color: 0x2c6e3d, width: 1.4 });
+        bg.rect(-2, 1, 4, 6).fill({ color: 0x6b4423 });
       }
       pin.addChild(bg);
-      if (iconTex && !drawScroll) {
+      if (iconTex && badgeKind === 'none') {
         const sp = new Sprite(iconTex);
         sp.anchor.set(0.5);
         sp.width = 22;
@@ -1179,7 +1197,7 @@ export function IsometricEstate({
           pc.addChild(body);
         }
 
-        const scrollPin = createCalloutPin(0xf4cf6e, undefined, -76, 1.4, true);
+        const scrollPin = createCalloutPin(0xf4cf6e, undefined, -76, 1.4, 'scroll');
         pc.addChild(scrollPin);
         pc.eventMode = movingRef.current || placingItemRef.current ? 'none' : 'static';
         pc.cursor = 'pointer';
@@ -1193,6 +1211,63 @@ export function IsometricEstate({
         entityLayer.addChild(pc);
       } else {
         petitionerWalk = null;
+      }
+
+      // Render Physical Wandering Settler Family walking up the road to join Dvarholm!
+      if (st.activeSettler) {
+        const keep = st.buildings.find((b) => b.type === 'keep');
+        const targetGx = (keep?.gridX ?? 12) - 1;
+        const targetGy = (keep?.gridY ?? 12) + 2;
+        if (!settlerWalk || settlerWalk.id !== st.activeSettler.id) {
+          settlerWalk = {
+            id: st.activeSettler.id,
+            gx: targetGx - 4,
+            gy: targetGy + 4,
+            targetGx,
+            targetGy,
+            container: null,
+          };
+        } else {
+          settlerWalk.targetGx = targetGx;
+          settlerWalk.targetGy = targetGy;
+        }
+        const iso = gridToIso(settlerWalk.gx, settlerWalk.gy);
+        const scCont = new Container();
+        scCont.position.set(iso.x, iso.y);
+        scCont.zIndex = (settlerWalk.gx + settlerWalk.gy) * 10 + 4.4;
+        scCont.hitArea = new Polygon([0, -64, 28, -22, 24, 12, 0, 16, -24, 12, -28, -22]);
+        const shadow = new Graphics();
+        shadow.ellipse(0, 2, 13, 6).fill({ color: 0x0e0a06, alpha: 0.35 });
+        scCont.addChild(shadow);
+
+        if (textures.villager_walk_1 && textures.villager_walk_2) {
+          const ssp = new Sprite(textures.villager_walk_2);
+          ssp.anchor.set(0.5, 0.96);
+          const sc = 56 / Math.max(1, textures.villager_walk_2.height);
+          ssp.scale.set(sc, sc); // Facing right toward the Keep
+          ssp.tint = 0xd2f2d8; // Forest-green traveler cloak tint
+          scCont.addChild(ssp);
+          (scCont as unknown as { __settlerSprite?: Sprite }).__settlerSprite = ssp;
+        } else {
+          const body = new Graphics();
+          body.poly([-9, -6, -7, -30, 7, -30, 9, -6]).fill({ color: 0x3b7a48 });
+          body.circle(0, -36, 6).fill({ color: 0xe8ba92 });
+          scCont.addChild(body);
+        }
+
+        const settlerPin = createCalloutPin(0x6fd17d, undefined, -76, 3.1, 'settler');
+        scCont.addChild(settlerPin);
+        scCont.eventMode = movingRef.current || placingItemRef.current ? 'none' : 'static';
+        scCont.cursor = 'pointer';
+        scCont.on('pointertap', (e) => {
+          e.stopPropagation();
+          if (dragMoved) return;
+          callbacksRef.current.onOpenSettler();
+        });
+        settlerWalk.container = scCont;
+        entityLayer.addChild(scCont);
+      } else {
+        settlerWalk = null;
       }
 
       // Render Physical Traveling Merchant Caravan Wagon parked on an open valley road tile (Law 12!)
@@ -1672,6 +1747,30 @@ export function IsometricEstate({
             }
           }
 
+          // Animate Wandering Settler Family walking up the valley road toward the Keep (real stride frames!)
+          if (settlerWalk && settlerWalk.container && !settlerWalk.container.destroyed) {
+            const dx = settlerWalk.targetGx - settlerWalk.gx;
+            const dy = settlerWalk.targetGy - settlerWalk.gy;
+            const dist = Math.hypot(dx, dy);
+            const ssp = (settlerWalk.container as unknown as { __settlerSprite?: Sprite }).__settlerSprite;
+            if (dist > 0.04) {
+              const step = Math.min(dist, 0.68 * dt);
+              settlerWalk.gx += (dx / dist) * step;
+              settlerWalk.gy += (dy / dist) * step;
+              const iso = gridToIso(settlerWalk.gx, settlerWalk.gy);
+              settlerWalk.container.position.set(iso.x, iso.y);
+              settlerWalk.container.zIndex = (settlerWalk.gx + settlerWalk.gy) * 10 + 4.4;
+              if (ssp && textures.villager_walk_1 && textures.villager_walk_2) {
+                ssp.texture =
+                  Math.floor(elapsedTotal * 5.0) % 2 === 0
+                    ? textures.villager_walk_1
+                    : textures.villager_walk_2;
+              }
+            } else if (ssp && textures.villager_walk_2) {
+              ssp.texture = textures.villager_walk_2;
+            }
+          }
+
           // Animate all connected interactive callout pins (ready harvests, caravan buy, petitioner scroll!)
           for (const pin of floatingPins) {
             if (pin.c.destroyed) continue;
@@ -1921,6 +2020,7 @@ export function IsometricEstate({
     movingEntity ? `${movingEntity.kind}:${movingEntity.id}` : '',
     placingItem ? `${placingItem.kind}:${placingItem.label}` : '',
     state.activePetitioner?.id ?? '',
+    state.activeSettler?.id ?? '',
     state.activeCaravan?.id ?? '',
     state.buildings
       .map(

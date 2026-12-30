@@ -25,6 +25,7 @@ import {
 import { sfx } from './audio/sfx';
 import { BuildMenu, type PlacingItem } from './components/BuildMenu';
 import { CaravanModal } from './components/CaravanModal';
+import { DelvesModal } from './components/DelvesModal';
 import {
   GameNotifications,
   type GameNotificationItem,
@@ -38,13 +39,18 @@ import {
 import { MastersForge } from './components/MastersForge';
 import { PetitionModal } from './components/PetitionModal';
 import { RoyalCourt } from './components/RoyalCourt';
+import { SettlerModal } from './components/SettlerModal';
 import { WildsActivity } from './components/WildsActivity';
+import { WorldMapModal } from './components/WorldMapModal';
 import {
   AGES,
   ARTISANAL_RECIPES,
   BUILDINGS,
   CROPS,
+  EXPEDITION_REGIONS,
+  HERO_DEFS,
   HUSBANDRY,
+  SETTLER_FAMILIES,
   getBuildingTier,
   getUpgradeCost,
 } from './engine/catalog';
@@ -57,6 +63,7 @@ import {
   getHusbandryPending,
   getMaxWorkersForBuilding,
   getPassiveRatesBreakdown,
+  getPopulationCap,
   getSeasonCropSpeedMultiplier,
 } from './engine/simulation';
 import { worldTransport } from './engine/transport';
@@ -150,7 +157,10 @@ export function App() {
   const [forgeOpen, setForgeOpen] = useState(false);
   const [courtOpen, setCourtOpen] = useState(false);
   const [wildsOpen, setWildsOpen] = useState(false);
+  const [delvesOpen, setDelvesOpen] = useState(false);
+  const [worldOpen, setWorldOpen] = useState(false);
   const [petitionOpen, setPetitionOpen] = useState(false);
+  const [settlerOpen, setSettlerOpen] = useState(false);
   const [caravanOpen, setCaravanOpen] = useState(false);
   const [seedCategory, setSeedCategory] = useState<'quick' | 'staple' | 'herb' | 'rare'>('quick');
   const [muted, setMuted] = useState(false);
@@ -456,6 +466,7 @@ export function App() {
         onMoveEntityTo={handleMoveEntity}
         onPlaceItemAt={handlePlaceItem}
         onOpenPetitioner={() => setPetitionOpen(true)}
+        onOpenSettler={() => setSettlerOpen(true)}
         onOpenCaravan={() => setCaravanOpen(true)}
       />
 
@@ -701,6 +712,12 @@ export function App() {
                   <div className="popover-rate-row" style={{ color: '#9c2d25' }}>
                     <span>Great Hearth</span>
                     <strong>Burned cold! Stoke now.</strong>
+                  </div>
+                )}
+                {state.lastOfflineSummary.ranOutOfFood && (
+                  <div className="popover-rate-row" style={{ color: '#9c2d25' }}>
+                    <span>Granary Empty</span>
+                    <strong>Villagers ran out of Food!</strong>
                   </div>
                 )}
                 {state.lastOfflineSummary.overgrownPlots > 0 && (
@@ -966,11 +983,27 @@ export function App() {
                         <strong>{Math.floor(state.resources[inspectedStat])}</strong>
                       </div>
                       <div className="popover-rate-row">
-                        <span>Passive Income</span>
-                        <strong style={{ color: bd.totalPerHour > 0 ? '#26632c' : '#634932' }}>
-                          +{bd.totalPerHour.toFixed(1)} / hr
+                        <span>{bd.upkeepPerHour ? 'Net Income' : 'Passive Income'}</span>
+                        <strong
+                          style={{
+                            color:
+                              bd.totalPerHour > 0
+                                ? '#26632c'
+                                : bd.totalPerHour < 0
+                                  ? '#a82c24'
+                                  : '#634932',
+                          }}
+                        >
+                          {bd.totalPerHour >= 0 ? '+' : ''}
+                          {bd.totalPerHour.toFixed(1)} / hr
                         </strong>
                       </div>
+                      {bd.upkeepPerHour && (
+                        <div className="popover-rate-row" style={{ color: '#8f3028', fontSize: 11 }}>
+                          <span>Villager Upkeep ({state.population} pop)</span>
+                          <strong>-{bd.upkeepPerHour.toFixed(1)} / hr</strong>
+                        </div>
+                      )}
                       {bd.sources.length > 0 ? (
                         <div className="popover-sources">
                           {bd.sources.map((src) => (
@@ -1014,8 +1047,45 @@ export function App() {
               growingPlots.length > 0 ||
               totalReadyHarvests > 0 ||
               state.activePetitioner ||
-              state.activeCaravan) && (
+              state.activeSettler ||
+              state.activeCaravan ||
+              (state.expeditions ?? []).length > 0 ||
+              (state.pendingRaids ?? []).some((r) => !r.resolved)) && (
               <div className="queue-strip">
+                {/* Incoming Bandit Raid Warning */}
+                {(state.pendingRaids ?? [])
+                  .filter((r) => !r.resolved)
+                  .map((raid) => (
+                    <button
+                      key={raid.id}
+                      className="queue-ready-btn raid"
+                      onClick={() => setWorldOpen(true)}
+                    >
+                      <img src="/assets/icons/ui_world.png" alt="" />
+                      <span>{raid.attackerName}</span>
+                      <span className="queue-ready-tag">{formatCountdown(raid.arrivesAt - now)}</span>
+                    </button>
+                  ))}
+
+                {/* Ready or Active World Expeditions */}
+                {(state.expeditions ?? []).map((exp) => {
+                  const reg = EXPEDITION_REGIONS.find((r) => r.id === exp.regionId);
+                  if (!reg) return null;
+                  const done = now >= exp.endsAt;
+                  return (
+                    <button
+                      key={exp.id}
+                      className={`queue-ready-btn ${done ? '' : 'gold'}`}
+                      onClick={() => setWorldOpen(true)}
+                    >
+                      <img src="/assets/icons/ui_world.png" alt="" />
+                      <span>{reg.name}</span>
+                      <span className="queue-ready-tag">
+                        {done ? 'Claim' : formatCountdown(exp.endsAt - now)}
+                      </span>
+                    </button>
+                  );
+                })}
                 {/* Ready / Unclaimed Action Shortcuts */}
                 {totalReadyHarvests > 0 && (
                   <button
@@ -1043,6 +1113,14 @@ export function App() {
                     <img src="/assets/icons/ui_court.png" alt="" />
                     <span>Petitioner at Keep</span>
                     <span className="queue-ready-tag">Meet</span>
+                  </button>
+                )}
+
+                {state.activeSettler && (
+                  <button className="queue-ready-btn" onClick={() => setSettlerOpen(true)}>
+                    <img src="/assets/icons/ui_estate.png" alt="" />
+                    <span>Settlers at Gate</span>
+                    <span className="queue-ready-tag">Welcome</span>
                   </button>
                 )}
 
@@ -1710,13 +1788,15 @@ export function App() {
           {/* BOTTOM CARVED-TIMBER GAME DOCK */}
           <nav className="hud-dock">
             <button
-              className={`dock-slot ${!forgeOpen && !buildMenuOpen && !courtOpen && !wildsOpen ? 'active' : ''}`}
+              className={`dock-slot ${!forgeOpen && !buildMenuOpen && !courtOpen && !wildsOpen && !delvesOpen && !worldOpen ? 'active' : ''}`}
               title="Homeland Estate"
               onClick={() => {
                 setForgeOpen(false);
                 setBuildMenuOpen(false);
                 setCourtOpen(false);
                 setWildsOpen(false);
+                setDelvesOpen(false);
+                setWorldOpen(false);
               }}
             >
               <img src="/assets/icons/ui_estate.png" alt="Estate" />
@@ -1730,6 +1810,8 @@ export function App() {
                 setForgeOpen(false);
                 setCourtOpen(false);
                 setWildsOpen(false);
+                setDelvesOpen(false);
+                setWorldOpen(false);
                 setInspectedStat(null);
                 clearSelection();
                 setBuildMenuOpen((o) => !o);
@@ -1745,6 +1827,8 @@ export function App() {
                 setBuildMenuOpen(false);
                 setCourtOpen(false);
                 setWildsOpen(false);
+                setDelvesOpen(false);
+                setWorldOpen(false);
                 setInspectedStat(null);
                 setForgeOpen((o) => !o);
               }}
@@ -1759,6 +1843,8 @@ export function App() {
                 setBuildMenuOpen(false);
                 setForgeOpen(false);
                 setWildsOpen(false);
+                setDelvesOpen(false);
+                setWorldOpen(false);
                 setInspectedStat(null);
                 setUnclaimedCrafted(0);
                 setCourtOpen((o) => !o);
@@ -1779,6 +1865,8 @@ export function App() {
                 setBuildMenuOpen(false);
                 setForgeOpen(false);
                 setCourtOpen(false);
+                setDelvesOpen(false);
+                setWorldOpen(false);
                 setInspectedStat(null);
                 setWildsOpen((o) => !o);
               }}
@@ -1787,18 +1875,42 @@ export function App() {
             </button>
 
             <button
-              className="dock-slot locked"
-              title="Frontier Delves (Phase 3)"
-              onClick={() => showToast('Phase 3: Hero Squad Frontier Delves')}
+              className={`dock-slot ${delvesOpen ? 'active' : ''}`}
+              title="Warband Heroes, Armory Gear & Frontier Delves"
+              onClick={() => {
+                setBuildMenuOpen(false);
+                setForgeOpen(false);
+                setCourtOpen(false);
+                setWildsOpen(false);
+                setWorldOpen(false);
+                setInspectedStat(null);
+                setDelvesOpen((o) => !o);
+              }}
             >
               <img src="/assets/icons/ui_delves.png" alt="Delves" />
             </button>
             <button
-              className="dock-slot locked"
-              title="Shared World Map & Wars (Phase 3-4)"
-              onClick={() => showToast('Phase 3-4: World Map & Imperial Wars')}
+              className={`dock-slot ${worldOpen ? 'active' : ''}`}
+              title="Frontier World Map, Timed Expeditions & Bandit Raids"
+              onClick={() => {
+                setBuildMenuOpen(false);
+                setForgeOpen(false);
+                setCourtOpen(false);
+                setWildsOpen(false);
+                setDelvesOpen(false);
+                setInspectedStat(null);
+                setWorldOpen((o) => !o);
+              }}
             >
               <img src="/assets/icons/ui_world.png" alt="World" />
+              {((state.pendingRaids ?? []).some((r) => !r.resolved) ||
+                (state.expeditions ?? []).some((e) => now >= e.endsAt)) ? (
+                <span className="dock-badge">!</span>
+              ) : (
+                (state.expeditions ?? []).length > 0 && (
+                  <span className="dock-dot-active" title="Expedition underway" />
+                )
+              )}
             </button>
             <button
               className="dock-slot locked"
@@ -1887,6 +1999,73 @@ export function App() {
                 });
               }}
               onClose={() => setPetitionOpen(false)}
+            />
+          )}
+
+          {/* Living World Settler Arrivals Event Modal (triggered by clicking the wandering Settler!) */}
+          {settlerOpen && state.activeSettler && (
+            <SettlerModal
+              state={state}
+              settler={state.activeSettler}
+              onResolve={(action) => {
+                const active = state.activeSettler!;
+                const family = SETTLER_FAMILIES[active.familyIdx % SETTLER_FAMILIES.length];
+                const openBeds = Math.max(0, getPopulationCap(state.buildings) - state.population);
+                const joined = Math.min(openBeds, active.settlersCount);
+                dispatch({
+                  type: 'RESOLVE_SETTLER_ARRIVAL',
+                  action,
+                  now: Date.now(),
+                });
+                setSettlerOpen(false);
+                if (action === 'decline') {
+                  notify({
+                    title: `${family.name} Departed`,
+                    subtitle: 'You turned the travelers away politely',
+                    icon: '/assets/icons/ui_estate.png',
+                    tone: 'warn',
+                  });
+                  return;
+                }
+                const keep = state.buildings.find((b) => b.type === 'keep');
+                if (keep) {
+                  pushEffect({
+                    kind: 'level_up',
+                    gridX: keep.gridX,
+                    gridY: keep.gridY,
+                    label: joined > 0 ? `+${joined} Settlers!` : 'Settlers Welcomed!',
+                  });
+                }
+                const deltas: NotificationDelta[] = [];
+                const gift = action === 'feast' ? family.feastGift : family.welcomeGift;
+                if (action === 'feast') {
+                  for (const [k, v] of Object.entries(family.feastCost)) {
+                    if (v) deltas.push({ resource: k as ResourceKey, amount: -v });
+                  }
+                }
+                for (const [k, v] of Object.entries(gift)) {
+                  if (v) deltas.push({ resource: k as ResourceKey, amount: v });
+                }
+                deltas.push({
+                  icon: '/assets/icons/res_morale.png',
+                  amount: action === 'feast' ? 6 : 2,
+                  label: 'Morale',
+                });
+                notify({
+                  title:
+                    joined > 0
+                      ? `${family.name} Joined (+${joined} Villagers)`
+                      : `Welcomed ${family.name}`,
+                  subtitle:
+                    action === 'feast'
+                      ? 'A warm feast lifted spirits across Dvarholm'
+                      : 'Settled into the valley with an arrival gift',
+                  icon: '/assets/icons/ui_estate.png',
+                  tone: action === 'feast' ? 'epic' : 'good',
+                  deltas,
+                });
+              }}
+              onClose={() => setSettlerOpen(false)}
             />
           )}
 
@@ -2068,6 +2247,109 @@ export function App() {
                 }
               }}
               onClose={() => setForgeOpen(false)}
+            />
+          )}
+
+          {/* Phase 3: Hero Roster, Forged Armory Equipment & Active Frontier Delves */}
+          {delvesOpen && (
+            <DelvesModal
+              state={state}
+              now={now}
+              onRecruitHero={(heroDefId) => {
+                const def = HERO_DEFS[heroDefId];
+                dispatch({ type: 'RECRUIT_HERO', heroDefId });
+                if (def) {
+                  notify({
+                    title: `${def.name} Recruited!`,
+                    subtitle: `${def.role} joined your Warband`,
+                    icon: '/assets/icons/ui_delves.png',
+                    tone: 'epic',
+                  });
+                }
+              }}
+              onEquipItem={(heroId, itemId) => {
+                dispatch({ type: 'EQUIP_ITEM', heroId, itemId });
+                showToast('Gear equipped!', '/assets/icons/ui_delves.png', 'good');
+              }}
+              onUnequipItem={(heroId, slot) => {
+                dispatch({ type: 'UNEQUIP_ITEM', heroId, slot });
+                showToast('Returned item to Armory Rack', '/assets/icons/ui_forge.png', 'gold');
+              }}
+              onStartDelve={(delve) => {
+                dispatch({ type: 'START_DELVE', delveId: delve.id, now: Date.now() });
+              }}
+              onCompleteDelve={(delve, victory) => {
+                dispatch({
+                  type: 'COMPLETE_DELVE',
+                  delveId: delve.id,
+                  victory,
+                  now: Date.now(),
+                });
+                const deltas: NotificationDelta[] = [];
+                if (victory) {
+                  for (const [k, v] of Object.entries(delve.rewards)) {
+                    if (v) deltas.push({ resource: k as ResourceKey, amount: v });
+                  }
+                }
+                notify({
+                  title: victory ? `${delve.name} Cleared!` : `${delve.name} Retreat`,
+                  subtitle: victory
+                    ? `Heroes earned +${delve.xpReward} XP`
+                    : 'Heroes gained battle experience',
+                  icon: '/assets/icons/ui_delves.png',
+                  tone: victory ? 'epic' : 'warn',
+                  deltas,
+                });
+              }}
+              onClose={() => setDelvesOpen(false)}
+            />
+          )}
+
+          {/* Phase 3: Frontier World Map, Timed Expeditions & AI Bandit Raid Defense */}
+          {worldOpen && (
+            <WorldMapModal
+              state={state}
+              now={now}
+              onStartExpedition={(region, heroIds) => {
+                dispatch({
+                  type: 'START_EXPEDITION',
+                  regionId: region.id,
+                  heroIds,
+                  now: Date.now(),
+                });
+                notify({
+                  title: `Expedition to ${region.name}`,
+                  subtitle: `Returns in ${Math.round(region.durationSeconds / 60)} minutes`,
+                  icon: '/assets/icons/ui_world.png',
+                  tone: 'gold',
+                  deltas: [{ resource: 'food', amount: -region.foodCost }],
+                });
+              }}
+              onClaimExpedition={(jobId, region) => {
+                dispatch({ type: 'CLAIM_EXPEDITION', jobId, now: Date.now() });
+                const deltas: NotificationDelta[] = [];
+                for (const [k, v] of Object.entries(region.rewards)) {
+                  if (v) deltas.push({ resource: k as ResourceKey, amount: v });
+                }
+                notify({
+                  title: `${region.name} Spoils Claimed!`,
+                  subtitle: `Party earned +${region.xpReward} Hero XP`,
+                  icon: '/assets/icons/ui_world.png',
+                  tone: 'epic',
+                  deltas,
+                });
+              }}
+              onResolveRaid={(raidId) => {
+                dispatch({ type: 'RESOLVE_RAID', raidId, now: Date.now() });
+                notify({
+                  title: 'Garrison Met the Bandits!',
+                  subtitle: 'Check the Defense Report for battle spoils',
+                  icon: '/assets/icons/ui_world.png',
+                  tone: 'gold',
+                });
+              }}
+              onDismissRaidReport={() => dispatch({ type: 'DISMISS_RAID_REPORT' })}
+              onClose={() => setWorldOpen(false)}
             />
           )}
         </>
