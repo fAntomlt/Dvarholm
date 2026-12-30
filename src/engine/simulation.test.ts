@@ -4,7 +4,11 @@ import {
   createInitialState,
   getAdjacencyBonusMultiplier,
   getCurrentSeason,
+  getFoodUpkeepPerHour,
+  getHeroPower,
   getHusbandryPending,
+  getPassiveRatesBreakdown,
+  getRealmDefensePower,
   simulateElapsed,
 } from './simulation';
 
@@ -286,5 +290,122 @@ describe('Dvarholm Simulation Core', () => {
     expect(state.huntingGear.arrows).toBe(arrowsBefore + 6);
     state = applyCommand(state, { type: 'CONSUME_ARROW' });
     expect(state.huntingGear.arrows).toBe(arrowsBefore + 5);
+  });
+
+  it('handles Settler Arrivals event (welcome, feast, cottage trigger, and housing cap)', () => {
+    const t0 = 1_700_000_000_000;
+    let state = createInitialState(t0);
+    expect(state.activeSettler).not.toBeNull();
+    expect(state.population).toBe(16);
+
+    // Welcoming initial settlers fills the 2 open Keep beds (16 -> 18) and grants arrival gift
+    const woodBefore = state.resources.wood;
+    state = applyCommand(state, { type: 'RESOLVE_SETTLER_ARRIVAL', action: 'welcome', now: t0 });
+    expect(state.activeSettler).toBeNull();
+    expect(state.population).toBe(18);
+    expect(state.resources.wood).toBeGreaterThan(woodBefore);
+
+    // Duplicate resolve is a safe no-op
+    const afterDup = applyCommand(state, { type: 'RESOLVE_SETTLER_ARRIVAL', action: 'welcome', now: t0 });
+    expect(afterDup.population).toBe(18);
+
+    // Building & finishing a Peasant Cottage adds +2 immediate villagers AND spawns a new Settler Arrival!
+    state = { ...state, resources: { ...state.resources, wood: 200, stone: 120, gold: 150, food: 80, firewood: 40 } };
+    state = applyCommand(state, { type: 'PLACE_BUILDING', buildingType: 'cottage', gridX: 11, gridY: 11, now: t0 });
+    state = simulateElapsed(state, t0 + 180_000);
+    expect(state.population).toBe(20);
+    expect(state.activeSettler).not.toBeNull();
+
+    // Hosting a Welcome Hearth Feast deducts food/firewood and fills remaining cottage beds (20 -> 22)
+    const foodBefore = state.resources.food;
+    state = applyCommand(state, { type: 'RESOLVE_SETTLER_ARRIVAL', action: 'feast', now: t0 + 180_000 });
+    expect(state.activeSettler).toBeNull();
+    expect(state.population).toBe(22);
+    expect(state.resources.food).toBeLessThan(foodBefore + 10);
+  });
+
+  it('drains passive villager food upkeep and supports Phase 3 Heroes, Armory Gear, Delves, Expeditions, Watchtowers, and Bandit Raids', () => {
+    const t0 = 1_700_000_000_000;
+    let state = createInitialState(t0);
+
+    // Passive food upkeep is reported in Food breakdown
+    const foodBd = getPassiveRatesBreakdown(state, 'food', t0);
+    expect(foodBd.upkeepPerHour).toBeCloseTo(getFoodUpkeepPerHour(state.population), 2);
+
+    // Recruit Brynja, forge a Shortsword, and equip it to Sir Aldous
+    state = {
+      ...state,
+      resources: { ...state.resources, wood: 300, stone: 250, gold: 400, iron: 80, food: 180 },
+    };
+    state = applyCommand(state, { type: 'RECRUIT_HERO', heroDefId: 'brynja_tracker' });
+    expect(state.heroes.length).toBe(2);
+
+    state = applyCommand(state, {
+      type: 'COMPLETE_FORGE',
+      blueprintId: 'iron_shortsword',
+      score: 88,
+      quench: 'water',
+      now: t0,
+    });
+    const sword = state.inventory[0];
+    const aldousBefore = getHeroPower(state.heroes[0]);
+    state = applyCommand(state, { type: 'EQUIP_ITEM', heroId: 'hero-sir_aldous', itemId: sword.id });
+    expect(state.inventory.length).toBe(0);
+    expect(getHeroPower(state.heroes[0])).toBeGreaterThan(aldousBefore);
+
+    // Start & complete a Frontier Delve -> deducts food upfront, enforces cooldown, awards loot & hero XP + title
+    const foodBeforeDelve = state.resources.food;
+    const goldBeforeDelve = state.resources.gold;
+    state = applyCommand(state, { type: 'START_DELVE', delveId: 'pine_den', now: t0 });
+    expect(state.resources.food).toBe(foodBeforeDelve - 18);
+    expect(state.nextDelveAt).toBeGreaterThan(t0);
+    // Cooldown prevents spamming another delve right away
+    const spamAttempt = applyCommand(state, { type: 'START_DELVE', delveId: 'pine_den', now: t0 + 10_000 });
+    expect(spamAttempt.resources.food).toBe(state.resources.food);
+    state = applyCommand(state, { type: 'COMPLETE_DELVE', delveId: 'pine_den', victory: true, now: t0 + 10_000 });
+    expect(state.resources.gold).toBeGreaterThan(goldBeforeDelve);
+    expect(state.heroes[0].titles).toContain('Wolfbane');
+
+    // Place & finish a Border Watchtower -> boosts Realm Defense Power
+    const defBefore = getRealmDefensePower(state).total;
+    state = applyCommand(state, {
+      type: 'PLACE_BUILDING',
+      buildingType: 'watchtower',
+      gridX: 11,
+      gridY: 11,
+      now: t0,
+    });
+    state = simulateElapsed(state, t0 + 200_000);
+    expect(getRealmDefensePower(state).total).toBeGreaterThan(defBefore);
+
+    // Dispatch & claim a timed World Map Expedition
+    state = applyCommand(state, {
+      type: 'START_EXPEDITION',
+      regionId: 'timber_ridge',
+      heroIds: ['hero-brynja_tracker'],
+      now: t0 + 200_000,
+    });
+    expect(state.expeditions.length).toBe(1);
+    const expJob = state.expeditions[0];
+    const woodBeforeExp = state.resources.wood;
+    state = applyCommand(state, {
+      type: 'CLAIM_EXPEDITION',
+      jobId: expJob.id,
+      now: expJob.endsAt + 1000,
+    });
+    expect(state.expeditions.length).toBe(0);
+    expect(state.resources.wood).toBeGreaterThan(woodBeforeExp);
+
+    // Bandit Raid spawns after nextRaidAt and resolves cleanly via RESOLVE_RAID
+    const raidedState = simulateElapsed(state, state.nextRaidAt + 1000);
+    const activeRaid = raidedState.pendingRaids.find((r) => !r.resolved);
+    expect(activeRaid).toBeDefined();
+    const afterRaid = applyCommand(raidedState, {
+      type: 'RESOLVE_RAID',
+      raidId: activeRaid!.id,
+      now: raidedState.lastTickAt,
+    });
+    expect(afterRaid.lastRaidReport).not.toBeNull();
+    expect(afterRaid.lastRaidReport!.victory).toBe(true);
   });
 });

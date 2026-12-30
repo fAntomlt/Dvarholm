@@ -19,7 +19,8 @@ export type BuildingType =
   | 'cottage'
   | 'lumber_camp'
   | 'quarry'
-  | 'granary';
+  | 'granary'
+  | 'watchtower';
 
 export type BuildingTier = 'timber' | 'stone' | 'gilded';
 
@@ -124,6 +125,14 @@ export interface ActivePetitioner {
   expiresAt: number;
 }
 
+export interface ActiveSettler {
+  id: string;
+  familyIdx: number;
+  settlersCount: number;
+  arrivedAt: number;
+  expiresAt: number;
+}
+
 export interface CaravanOffer {
   id: string;
   kind: 'resource' | 'worm' | 'lure' | 'arrows';
@@ -152,6 +161,37 @@ export interface HuntingGear {
   arrows: number;
 }
 
+export type GearSlot = 'weapon' | 'shield' | 'tool';
+
+export interface HeroInstance {
+  id: string;
+  defId: string;
+  level: number;
+  xp: number;
+  equipment: Partial<Record<GearSlot, ForgedItem>>;
+  titles: string[];
+}
+
+export interface ExpeditionJob {
+  id: string;
+  regionId: string;
+  heroIds: string[];
+  startedAt: number;
+  endsAt: number;
+  claimed: boolean;
+}
+
+export interface RaidLogEntry {
+  id: string;
+  attackerName: string;
+  victory: boolean;
+  defensePower: number;
+  raidStrength: number;
+  lootGained?: Partial<ResourceBag>;
+  lootLost?: Partial<ResourceBag>;
+  resolvedAt: number;
+}
+
 export interface RealmState {
   version: number;
   realmName: string;
@@ -175,12 +215,19 @@ export interface RealmState {
   trophiesCaught: string[];
   activePetitioner: ActivePetitioner | null;
   nextPetitionerAt: number;
+  activeSettler: ActiveSettler | null;
+  nextSettlerAt: number;
   activeCaravan: ActiveCaravan | null;
   nextCaravanAt: number;
   fishingGear: FishingGear;
   huntingGear: HuntingGear;
   forgeXp: number;
+  heroes: HeroInstance[];
+  expeditions: ExpeditionJob[];
+  nextDelveAt?: number;
   pendingRaids: RaidPayload[];
+  nextRaidAt: number;
+  lastRaidReport: RaidLogEntry | null;
   stewardReturnBuffUntil: number | null;
   lastOfflineSummary: OfflineSummary | null;
 }
@@ -190,6 +237,7 @@ export interface OfflineSummary {
   gained: Partial<ResourceBag>;
   completedBuildings: string[];
   hearthWentCold: boolean;
+  ranOutOfFood?: boolean;
   overgrownPlots: number;
   readyCrops: number;
   readyHusbandry: number;
@@ -234,6 +282,11 @@ export type GameCommand =
       removeItemId?: string;
       now: number;
     }
+  | {
+      type: 'RESOLVE_SETTLER_ARRIVAL';
+      action: 'welcome' | 'feast' | 'decline';
+      now: number;
+    }
   | { type: 'TAVERN_DICE_SETTLE'; goldDelta: number }
   | { type: 'UPGRADE_FISHING_ROD' }
   | { type: 'BUY_BAIT'; kind: 'worm' | 'lure'; amount?: number }
@@ -251,4 +304,13 @@ export type GameCommand =
     }
   | { type: 'SET_SEASON_OVERRIDE'; season: Season | null }
   | { type: 'DISMISS_OFFLINE_SUMMARY' }
-  | { type: 'TOGGLE_BANNER' };
+  | { type: 'TOGGLE_BANNER' }
+  | { type: 'RECRUIT_HERO'; heroDefId: string }
+  | { type: 'EQUIP_ITEM'; heroId: string; itemId: string }
+  | { type: 'UNEQUIP_ITEM'; heroId: string; slot: GearSlot }
+  | { type: 'START_DELVE'; delveId: string; now: number }
+  | { type: 'COMPLETE_DELVE'; delveId: string; victory: boolean; now: number }
+  | { type: 'START_EXPEDITION'; regionId: string; heroIds: string[]; now: number }
+  | { type: 'CLAIM_EXPEDITION'; jobId: string; now: number }
+  | { type: 'RESOLVE_RAID'; raidId: string; now: number }
+  | { type: 'DISMISS_RAID_REPORT' };

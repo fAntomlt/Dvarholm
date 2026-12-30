@@ -186,6 +186,23 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     boostedBy: ['farmhouse', 'windmill'],
     adjacencyBonusPct: 25,
   },
+  watchtower: {
+    type: 'watchtower',
+    name: 'Border Watchtower',
+    subtitle: 'Fortifies Defense (+24 Power/Lv) against Bandit Raids',
+    buildCategory: 'settlement',
+    buildable: true,
+    maxCount: 3,
+    spriteKey: 'keep_lv1',
+    maxLevel: 5,
+    baseUpgradeCost: { wood: 115, stone: 95, gold: 70 },
+    baseUpgradeSeconds: 150,
+    productionPerHour: { gold: 4 },
+    adjacencyTag: 'defense',
+    adjacencyBonusDesc: '+20% garrison watch bonus near Great Keep or Forge',
+    boostedBy: ['keep', 'forge'],
+    adjacencyBonusPct: 20,
+  },
 };
 
 export const CROPS: Record<string, CropDef> = {
@@ -528,6 +545,257 @@ export const ARTISANAL_RECIPES: Record<ArtisanalKey, ArtisanalRecipe> = {
     baseSellGold: 38,
   },
 };
+
+export interface SettlerFamilyDef {
+  id: string;
+  name: string;
+  role: string;
+  portrait: string;
+  story: string;
+  welcomeGift: Partial<ResourceBag>;
+  feastCost: Partial<ResourceBag>;
+  feastGift: Partial<ResourceBag>;
+}
+
+export const SETTLER_FAMILIES: SettlerFamilyDef[] = [
+  {
+    id: 'timber_kin',
+    name: 'Aldric & Kin',
+    role: 'Forest Woodcutters',
+    portrait: '/assets/portraits/hunter.jpg',
+    story:
+      '"Word of your warm hearth reached the timber ridges. Grant us shelter in Dvarholm and we will lend our axes!"',
+    welcomeGift: { wood: 8 },
+    feastCost: { food: 12, firewood: 4 },
+    feastGift: { wood: 18, firewood: 6 },
+  },
+  {
+    id: 'herb_gatherers',
+    name: 'Maren’s Hearth',
+    role: 'Meadow Herbalists',
+    portrait: '/assets/portraits/herbalist.jpg',
+    story:
+      '"We walked three days from the frost-bitten valley. Let us settle by your fields and share our dried remedies."',
+    welcomeGift: { herbs: 4 },
+    feastCost: { food: 12, firewood: 4 },
+    feastGift: { herbs: 9, food: 10 },
+  },
+  {
+    id: 'stone_masons',
+    name: 'Bram’s Crew',
+    role: 'Highland Masons',
+    portrait: '/assets/portraits/blacksmith.jpg',
+    story:
+      '"Good stonework is rare in these parts, my lord. Give us a roof and we will haul cut stone to your yard."',
+    welcomeGift: { stone: 7 },
+    feastCost: { food: 12, firewood: 4 },
+    feastGift: { stone: 15, iron: 4 },
+  },
+  {
+    id: 'homestead_bakers',
+    name: 'Edda & Family',
+    role: 'Traveling Homesteaders',
+    portrait: '/assets/portraits/cook.jpg',
+    story:
+      '"Our old mill burned last winter. Open your gates to us and we will bring our trade coin and kitchen craft!"',
+    welcomeGift: { gold: 10 },
+    feastCost: { food: 12, firewood: 4 },
+    feastGift: { gold: 22, wood: 8 },
+  },
+];
+
+export interface HeroDef {
+  id: string;
+  name: string;
+  title: string;
+  role: 'Vanguard' | 'Ranger' | 'Berserker' | 'Herbalist';
+  portrait: string;
+  basePower: number;
+  baseHp: number;
+  baseAtk: number;
+  ultimateName: string;
+  ultimateDesc: string;
+  recruitCost: Partial<ResourceBag>;
+}
+
+export const HERO_DEFS: Record<string, HeroDef> = {
+  sir_aldous: {
+    id: 'sir_aldous',
+    name: 'Sir Aldous',
+    title: 'Sworn Shield of Dvarholm',
+    role: 'Vanguard',
+    portrait: '/assets/portraits/knight.jpg',
+    basePower: 28,
+    baseHp: 140,
+    baseAtk: 16,
+    ultimateName: 'Aegis Bulwark',
+    ultimateDesc: 'Shields the squad and delivers a heavy counter-strike.',
+    recruitCost: {},
+  },
+  brynja_tracker: {
+    id: 'brynja_tracker',
+    name: 'Brynja',
+    title: 'Pinewood Ranger',
+    role: 'Ranger',
+    portrait: '/assets/portraits/hunter.jpg',
+    basePower: 32,
+    baseHp: 105,
+    baseAtk: 22,
+    ultimateName: 'Volley of Ash',
+    ultimateDesc: 'Piercing arrow barrage striking all frontier foes.',
+    recruitCost: { gold: 120, food: 45 },
+  },
+  torsten_ironhand: {
+    id: 'torsten_ironhand',
+    name: 'Torsten',
+    title: 'Runesmith Berserker',
+    role: 'Berserker',
+    portrait: '/assets/portraits/blacksmith.jpg',
+    basePower: 36,
+    baseHp: 130,
+    baseAtk: 25,
+    ultimateName: 'Anvil Cleave',
+    ultimateDesc: 'Shatters enemy guard with a thunderous hammer blow.',
+    recruitCost: { gold: 185, iron: 28 },
+  },
+  ysolde_fen: {
+    id: 'ysolde_fen',
+    name: 'Ysolde',
+    title: 'Battle Herbalist',
+    role: 'Herbalist',
+    portrait: '/assets/portraits/herbalist.jpg',
+    basePower: 30,
+    baseHp: 115,
+    baseAtk: 15,
+    ultimateName: 'Verdant Mend',
+    ultimateDesc: 'Restores squad vitality and empowers their next strikes.',
+    recruitCost: { gold: 165, herbs: 20 },
+  },
+};
+
+export interface DelveDef {
+  id: string;
+  name: string;
+  subtitle: string;
+  recommendedPower: number;
+  foodCost: number;
+  cooldownSeconds: number;
+  enemyName: string;
+  enemyHp: number;
+  enemyAtk: number;
+  rewards: Partial<ResourceBag>;
+  xpReward: number;
+  badgeTitle?: string;
+}
+
+export const DELVE_DEFS: DelveDef[] = [
+  {
+    id: 'pine_den',
+    name: 'Whispering Pine Den',
+    subtitle: 'Bandit Scouts & Timber Wolves',
+    recommendedPower: 35,
+    foodCost: 18,
+    cooldownSeconds: 360,
+    enemyName: 'Pinewood Raiders',
+    enemyHp: 160,
+    enemyAtk: 14,
+    rewards: { wood: 20, iron: 6, gold: 18 },
+    xpReward: 40,
+    badgeTitle: 'Wolfbane',
+  },
+  {
+    id: 'sunken_mine',
+    name: 'Sunken Iron Mine',
+    subtitle: 'Tunnel Brigands & Ore Golem',
+    recommendedPower: 80,
+    foodCost: 30,
+    cooldownSeconds: 720,
+    enemyName: 'Ironclad Brigands',
+    enemyHp: 290,
+    enemyAtk: 24,
+    rewards: { iron: 14, stone: 26, gold: 38 },
+    xpReward: 75,
+    badgeTitle: 'Deepdelver',
+  },
+  {
+    id: 'frostfang_ruins',
+    name: 'Frostfang Ruins',
+    subtitle: 'Rime Raiders & Warlord',
+    recommendedPower: 135,
+    foodCost: 45,
+    cooldownSeconds: 1080,
+    enemyName: 'Frostfang Warlord',
+    enemyHp: 460,
+    enemyAtk: 35,
+    rewards: { gold: 64, iron: 20, herbs: 12 },
+    xpReward: 130,
+    badgeTitle: 'Frostbreaker',
+  },
+];
+
+export interface ExpeditionRegionDef {
+  id: string;
+  name: string;
+  subtitle: string;
+  xPct: number;
+  yPct: number;
+  durationSeconds: number;
+  foodCost: number;
+  minPower: number;
+  rewards: Partial<ResourceBag>;
+  xpReward: number;
+}
+
+export const EXPEDITION_REGIONS: ExpeditionRegionDef[] = [
+  {
+    id: 'timber_ridge',
+    name: 'Timber Ridge',
+    subtitle: 'Ancient pine groves beyond the northern river',
+    xPct: 24,
+    yPct: 30,
+    durationSeconds: 180,
+    foodCost: 12,
+    minPower: 25,
+    rewards: { wood: 38, firewood: 22, gold: 18 },
+    xpReward: 35,
+  },
+  {
+    id: 'highland_quarry',
+    name: 'Highland Crags',
+    subtitle: 'Iron-veined granite cliffs held by stray bandits',
+    xPct: 72,
+    yPct: 28,
+    durationSeconds: 480,
+    foodCost: 20,
+    minPower: 50,
+    rewards: { stone: 44, iron: 20, gold: 34 },
+    xpReward: 65,
+  },
+  {
+    id: 'old_kingsroad',
+    name: 'Old Kingsroad',
+    subtitle: 'Escort merchant wagons across the mist-shrouded pass',
+    xPct: 32,
+    yPct: 70,
+    durationSeconds: 1080,
+    foodCost: 28,
+    minPower: 85,
+    rewards: { gold: 82, herbs: 18, wood: 24 },
+    xpReward: 110,
+  },
+  {
+    id: 'cinderpeak_vault',
+    name: 'Cinderpeak Ruins',
+    subtitle: 'Sunken barony vault brimming with war-spoils',
+    xPct: 76,
+    yPct: 68,
+    durationSeconds: 2100,
+    foodCost: 40,
+    minPower: 125,
+    rewards: { gold: 145, iron: 36, stone: 40 },
+    xpReward: 185,
+  },
+];
 
 export function getBuildingTier(level: number): BuildingTier {
   if (level >= 5) return 'gilded';

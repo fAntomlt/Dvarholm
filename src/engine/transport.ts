@@ -43,8 +43,37 @@ function migrateState(parsed: RealmState): RealmState {
   parsed.trophiesCaught = parsed.trophiesCaught ?? [];
   parsed.fishingGear = parsed.fishingGear ?? { rodLevel: 1, worms: 4, lures: 0 };
   parsed.huntingGear = parsed.huntingGear ?? { bowLevel: 1, arrows: 5 };
+  if (!Array.isArray(parsed.heroes) || parsed.heroes.length === 0) {
+    parsed.heroes = [
+      {
+        id: 'hero-sir_aldous',
+        defId: 'sir_aldous',
+        level: 1,
+        xp: 0,
+        equipment: {},
+        titles: ['Sworn Defender'],
+      },
+    ];
+  }
+  parsed.expeditions = Array.isArray(parsed.expeditions) ? parsed.expeditions : [];
+  parsed.pendingRaids = Array.isArray(parsed.pendingRaids) ? parsed.pendingRaids : [];
+  parsed.nextRaidAt = parsed.nextRaidAt ?? Date.now() + 18 * 60_000;
+  parsed.lastRaidReport = parsed.lastRaidReport ?? null;
   parsed.nextPetitionerAt = parsed.nextPetitionerAt ?? Date.now() + 12 * 60_000;
   parsed.nextCaravanAt = parsed.nextCaravanAt ?? Date.now() + 20 * 60_000;
+  if (parsed.activeSettler === undefined) {
+    const now = Date.now();
+    parsed.activeSettler = {
+      id: `settler-mig-${now}`,
+      familyIdx: 0,
+      settlersCount: 2,
+      arrivedAt: now,
+      expiresAt: now + 8 * 60_000,
+    };
+    parsed.nextSettlerAt = now + 16 * 60_000;
+  } else {
+    parsed.nextSettlerAt = parsed.nextSettlerAt ?? Date.now() + 16 * 60_000;
+  }
   if (parsed.activeCaravan && !Array.isArray(parsed.activeCaravan.offers)) {
     parsed.activeCaravan = {
       id: parsed.activeCaravan.id,
