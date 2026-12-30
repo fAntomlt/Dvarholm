@@ -1,0 +1,290 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyCommand,
+  createInitialState,
+  getAdjacencyBonusMultiplier,
+  getCurrentSeason,
+  getHusbandryPending,
+  simulateElapsed,
+} from './simulation';
+
+describe('Dvarholm Simulation Core', () => {
+  it('simulates real-day 4-season cycle accurately', () => {
+    const t0 = 1_700_000_000_000;
+    const state = createInitialState(t0);
+    expect(getCurrentSeason(state, t0).season).toBe('spring');
+    expect(getCurrentSeason(state, t0 + 4 * 86_400_000).season).toBe('summer');
+    expect(getCurrentSeason(state, t0 + 8 * 86_400_000).season).toBe('autumn');
+    expect(getCurrentSeason(state, t0 + 12 * 86_400_000).season).toBe('winter');
+  });
+
+  it('completes construction and accumulates offline production', () => {
+    const t0 = 1_700_000_000_000;
+    const state = createInitialState(t0);
+    // Advance 2 hours
+    const after = simulateElapsed(state, t0 + 2 * 3_600_000);
+    const windmill = after.buildings.find((b) => b.id === 'b-windmill')!;
+    expect(windmill.construction).toBeNull();
+    expect(windmill.level).toBe(2);
+    expect(after.resources.gold).toBeGreaterThan(state.resources.gold);
+    expect(after.lastOfflineSummary).not.toBeNull();
+    expect(after.lastOfflineSummary?.completedBuildings).toContain('Stone Windmill');
+  });
+
+  it('drains hearth fuel faster in winter and triggers Steward Return buff when relit', () => {
+    const t0 = 1_700_000_000_000;
+    let state = createInitialState(t0);
+    state = applyCommand(state, { type: 'SET_SEASON_OVERRIDE', season: 'winter' });
+    // Advance 20 hours so hearth burns completely cold
+    state = simulateElapsed(state, t0 + 20 * 3_600_000);
+    expect(state.hearth.lit).toBe(false);
+    expect(state.hearth.fuel).toBe(0);
+    expect(state.morale).toBeLessThan(80);
+
+    // Relight the hearth
+    const relit = applyCommand(state, { type: 'STOKE_HEARTH', now: t0 + 20 * 3_600_000 });
+    expect(relit.hearth.lit).toBe(true);
+    expect(relit.stewardReturnBuffUntil).not.toBeNull();
+  });
+
+  it('handles crop maturity, overgrowth penalty, and wild herb drop', () => {
+    const t0 = 1_700_000_000_000;
+    let state = createInitialState(t0);
+    // Advance 30 hours so crops mature and overgrow
+    state = simulateElapsed(state, t0 + 30 * 3_600_000);
+    const plot = state.plots.find((p) => p.id === 'p-2')!;
+    expect(plot.stage).toBe('overgrown');
+
+    const herbsBefore = state.resources.herbs;
+    state = applyCommand(state, { type: 'HARVEST_PLOT', plotId: 'p-2', now: t0 + 30 * 3_600_000 });
+    expect(state.resources.herbs).toBe(herbsBefore + 2);
+    expect(state.plots.find((p) => p.id === 'p-2')!.stage).toBe('empty');
+  });
+
+  it('shaves building timer via Forge speedup and computes adjacency bonuses', () => {
+    const t0 = 1_700_000_000_000;
+    let state = createInitialState(t0);
+    const keep = state.buildings.find((b) => b.id === 'b-keep')!;
+    const adj = getAdjacencyBonusMultiplier(state, keep);
+    expect(adj.multiplier).toBeGreaterThan(1);
+
+    // Shave 95s off the 90s windmill build -> completes immediately
+    state = applyCommand(state, {
+      type: 'FORGE_SPEEDUP',
+      buildingId: 'b-windmill',
+      secondsShaved: 95,
+      now: t0,
+    });
+    expect(state.buildings.find((b) => b.id === 'b-windmill')!.construction).toBeNull();
+    expect(state.buildings.find((b) => b.id === 'b-windmill')!.level).toBe(2);
+  });
+
+  it('supports worker assignment, active natural node gathering, and tilling new farm plots', () => {
+    const t0 = 1_700_000_000_000;
+    let state = createInitialState(t0);
+
+    // Assign worker to Windmill (2 -> 3) and unassign from Forge (3 -> 2)
+    state = applyCommand(state, { type: 'ASSIGN_WORKER', buildingId: 'b-windmill', delta: 1 });
+    expect(state.buildings.find((b) => b.id === 'b-windmill')!.assignedWorkers).toBe(3);
+    state = applyCommand(state, { type: 'ASSIGN_WORKER', buildingId: 'b-forge', delta: -1 });
+    expect(state.buildings.find((b) => b.id === 'b-forge')!.assignedWorkers).toBe(2);
+
+    // Gather natural tree node & enforce 3-min cooldown
+    const woodBefore = state.resources.wood;
+    state = applyCommand(state, { type: 'GATHER_NODE', nodeId: 'n-tree-1', now: t0 });
+    expect(state.resources.wood).toBe(woodBefore + 2);
+    const sameState = applyCommand(state, { type: 'GATHER_NODE', nodeId: 'n-tree-1', now: t0 + 30_000 });
+    expect(sameState.resources.wood).toBe(woodBefore + 2);
+
+    // Add a new farm plot onto open land
+    const plotsBefore = state.plots.length;
+    state = applyCommand(state, { type: 'ADD_PLOT', gridX: 11, gridY: 11 });
+    expect(state.plots.length).toBe(plotsBefore + 1);
+  });
+
+  it('forges Masterwork gear, sells items for gold, and collects livestock/orchards with level caps', () => {
+    const t0 = 1_700_000_000_000;
+    let state = createInitialState(t0);
+    state = {
+      ...state,
+      resources: { ...state.resources, wood: 300, stone: 200, gold: 300, iron: 60 },
+    };
+
+    // Forge a Masterwork Iron Shortsword (score 90)
+    state = applyCommand(state, {
+      type: 'COMPLETE_FORGE',
+      blueprintId: 'iron_shortsword',
+      score: 90,
+      quench: 'oil',
+      now: t0,
+    });
+    expect(state.inventory.length).toBe(1);
+    expect(state.inventory[0].quality).toBe('masterwork');
+    expect(state.forgeXp).toBeGreaterThan(0);
+
+    // Sell forged item for gold
+    const goldBefore = state.resources.gold;
+    const itemId = state.inventory[0].id;
+    const sellPrice = state.inventory[0].sellGold;
+    state = applyCommand(state, { type: 'SELL_FORGED_ITEM', itemId });
+    expect(state.inventory.length).toBe(0);
+    expect(state.resources.gold).toBe(goldBefore + sellPrice);
+
+    // Buy & place physical Apple Orchard on map, move it, & verify capped Chicken Coop collection
+    state = applyCommand(state, {
+      type: 'PLACE_HUSBANDRY',
+      defId: 'apple_orchard',
+      gridX: 11,
+      gridY: 10,
+      now: t0,
+    });
+    const orchard = state.husbandry.find((u) => u.defId === 'apple_orchard')!;
+    expect(orchard).toBeDefined();
+    expect(orchard.gridX).toBe(11);
+
+    state = applyCommand(state, { type: 'MOVE_HUSBANDRY', unitId: orchard.id, gridX: 11, gridY: 9 });
+    expect(state.husbandry.find((u) => u.id === orchard.id)!.gridY).toBe(9);
+
+    const coop = state.husbandry.find((u) => u.id === 'h-coop-1')!;
+    const capInfo = getHusbandryPending(coop, t0 + 10 * 3_600_000);
+    expect(capInfo.isFull).toBe(true);
+    expect(capInfo.pending).toBe(capInfo.cap);
+
+    const foodBefore = state.resources.food;
+    state = applyCommand(state, {
+      type: 'COLLECT_HUSBANDRY',
+      unitId: 'h-coop-1',
+      now: t0 + 10 * 3_600_000,
+    });
+    expect(state.resources.food).toBe(foodBefore + capInfo.cap);
+  });
+
+  it('places new buildings, enforces unlocked territory bounds, and clears natural nodes', () => {
+    const t0 = 1_700_000_000_000;
+    let state = createInitialState(t0);
+    state = { ...state, resources: { ...state.resources, wood: 200, stone: 120, gold: 150 } };
+
+    // Out-of-bounds placement is rejected by the engine
+    const countBefore = state.buildings.length;
+    state = applyCommand(state, {
+      type: 'PLACE_BUILDING',
+      buildingType: 'cottage',
+      gridX: 0,
+      gridY: 0,
+      now: t0,
+    });
+    expect(state.buildings.length).toBe(countBefore);
+
+    // Valid Cottage placement grows population cap
+    const popBefore = state.population;
+    state = applyCommand(state, {
+      type: 'PLACE_BUILDING',
+      buildingType: 'cottage',
+      gridX: 11,
+      gridY: 11,
+      now: t0,
+    });
+    expect(state.buildings.length).toBe(countBefore + 1);
+    // Complete Cottage construction -> population increases by +4
+    state = simulateElapsed(state, t0 + 120_000);
+    expect(state.population).toBeGreaterThan(popBefore);
+
+    // Clearing a natural tree node removes it, awards Timber, and regrows over elapsed hours!
+    const woodBefore = state.resources.wood;
+    const nodesBefore = state.naturalNodes.length;
+    state = applyCommand(state, { type: 'CLEAR_NODE', nodeId: 'n-tree-1' });
+    expect(state.naturalNodes.length).toBe(nodesBefore - 1);
+    expect(state.resources.wood).toBe(woodBefore + 8);
+
+    // After 2 hours, wilderness regrows a fresh natural node
+    const afterRegrow = simulateElapsed(state, t0 + 2 * 3_600_000);
+    expect(afterRegrow.naturalNodes.length).toBeGreaterThan(state.naturalNodes.length);
+  });
+
+  it('handles Phase 2 Court outcomes, Tavern Dice, Artisanal crafting, Haggling, Wilds catches, and Winter Chills healing', () => {
+    const t0 = 1_700_000_000_000;
+    let state = createInitialState(t0);
+    state = { ...state, resources: { ...state.resources, food: 120, herbs: 30, gold: 150 } };
+
+    // Artisanal crafting takes real time and finishes via offline tick
+    state = applyCommand(state, { type: 'START_CRAFT_ARTISANAL', recipeId: 'ale', now: t0 });
+    expect(state.craftingQueue.length).toBe(1);
+    state = simulateElapsed(state, t0 + 360_000);
+    expect(state.craftingQueue.length).toBe(0);
+    expect(state.artisanal.ale).toBe(1);
+
+    // Haggle sell crafted ale at 1.3x markup
+    const goldBefore = state.resources.gold;
+    state = applyCommand(state, { type: 'HAGGLE_SELL', kind: 'artisanal', id: 'ale', multiplier: 1.3 });
+    expect(state.artisanal.ale).toBe(0);
+    expect(state.resources.gold).toBeGreaterThan(goldBefore + 45);
+
+    // Tavern dice & Wilds trophy catch
+    state = applyCommand(state, { type: 'TAVERN_DICE_SETTLE', goldDelta: 40 });
+    state = applyCommand(state, {
+      type: 'CLAIM_WILDS_CATCH',
+      resource: 'food',
+      amount: 26,
+      trophyName: 'Golden Sturgeon',
+    });
+    expect(state.trophiesCaught).toContain('Golden Sturgeon');
+
+    // Winter chills from cold hearth + partial/full healing with herbs
+    state = applyCommand(state, { type: 'SET_SEASON_OVERRIDE', season: 'winter' });
+    state = simulateElapsed(state, t0 + 20 * 3_600_000);
+    const sickBefore = state.sickVillagers;
+    expect(sickBefore).toBeGreaterThan(0);
+    state = applyCommand(state, { type: 'HEAL_VILLAGERS' });
+    expect(state.sickVillagers).toBeLessThan(sickBefore);
+  });
+
+  it('supports Phase 2.5 Wilds gear upgrades, randomized Gold Caravan offers, and Petitioner lifecycle', () => {
+    const t0 = 1_700_000_000_000;
+    let state = createInitialState(t0);
+    state = {
+      ...state,
+      resources: { ...state.resources, wood: 300, gold: 400, iron: 60 },
+    };
+    expect(state.activePetitioner).not.toBeNull();
+    expect(state.activeCaravan).not.toBeNull();
+    expect(state.activeCaravan!.offers.length).toBe(4);
+
+    // Purchase a randomized Caravan offer for Gold
+    const firstOffer = state.activeCaravan!.offers[0];
+    const stockBefore = firstOffer.stock;
+    const goldBeforeOffer = state.resources.gold;
+    state = applyCommand(state, { type: 'BUY_CARAVAN_OFFER', offerId: firstOffer.id });
+    expect(state.resources.gold).toBe(goldBeforeOffer - firstOffer.priceGold);
+    expect(state.activeCaravan!.offers[0].stock).toBe(stockBefore - 1);
+
+    // Resolving a Court Petition clears activePetitioner and schedules the next visitor
+    state = applyCommand(state, {
+      type: 'RESOLVE_COURT_OUTCOME',
+      resourceDelta: { gold: 15 },
+      moraleDelta: 2,
+      now: t0,
+    });
+    expect(state.activePetitioner).toBeNull();
+    expect(state.nextPetitionerAt).toBeGreaterThan(t0);
+
+    // Fishing rod upgrade + bait purchase & consumption
+    expect(state.fishingGear.rodLevel).toBe(1);
+    state = applyCommand(state, { type: 'UPGRADE_FISHING_ROD' });
+    expect(state.fishingGear.rodLevel).toBe(2);
+    const wormsBefore = state.fishingGear.worms;
+    state = applyCommand(state, { type: 'BUY_BAIT', kind: 'worm', amount: 5 });
+    expect(state.fishingGear.worms).toBe(wormsBefore + 5);
+    state = applyCommand(state, { type: 'CONSUME_BAIT', kind: 'worm' });
+    expect(state.fishingGear.worms).toBe(wormsBefore + 4);
+
+    // Hunting bow upgrade + arrow purchase & consumption
+    expect(state.huntingGear.bowLevel).toBe(1);
+    state = applyCommand(state, { type: 'UPGRADE_HUNTING_BOW' });
+    expect(state.huntingGear.bowLevel).toBe(2);
+    const arrowsBefore = state.huntingGear.arrows;
+    state = applyCommand(state, { type: 'BUY_ARROWS', amount: 6 });
+    expect(state.huntingGear.arrows).toBe(arrowsBefore + 6);
+    state = applyCommand(state, { type: 'CONSUME_ARROW' });
+    expect(state.huntingGear.arrows).toBe(arrowsBefore + 5);
+  });
+});
