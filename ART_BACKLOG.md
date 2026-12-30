@@ -24,3 +24,4 @@ Saved directly from user art direction so we execute these cleanly as soon as im
 9. **Stone Granary** bespoke Winter snow-overlay variant (`granary_winter.png`) matching its Summer base model.
 10. **Distinct Ripe Crop Sprites** for the remaining 13 crops (Turnip, Carrot, Barley, Garlic, Rye, Flax, Hops, Pumpkin, Chamomile, Sage, Lavender, Woad, Saffron).
 11. **Higher-Level Building Tier Models (`Lv.3–7`)** for Forge, Windmill, Farmhouse, Cottage, Lodge, Quarry, and Granary.
+12. **Border Watchtower** bespoke timber-and-stone tower sprite (`watchtower.png` + Summer-base seasonal winter snow overlay) and illustrated **Frontier World Map** painting.

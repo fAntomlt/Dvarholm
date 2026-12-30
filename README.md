@@ -16,7 +16,9 @@
 - 🚶 **Animated Villagers & BFS Pathfinding** — villagers navigate around solid structures using BFS pathfinding, dynamically switch winter cloaks, and work directly beside trees, rocks, and crops.
 - 🍂 **True Seasonal Progression** — spring, summer, autumn, and winter valley maps with seasonal mechanics (Hearth burn rate, crop growth speeds, and snow-covered building variants).
 - 🏗️ **Real-Time Construction & Upgrades** — buildings, orchards, and livestock pens feature visible scaffolding timers and evolve across multiple visual tiers (*Lv.1 → Lv.2 → Lv.3*).
-- ⚔️ **Active "While You Wait" Loops** — **Master's Forge**, **Royal Court & Tavern**, **Caravan Trading**, **Petitions**, and **Wilds** (hunting & fishing) feed directly back into passive realm timers.
+- ⚔️ **Active "While You Wait" Loops** — **Master's Forge**, **Royal Court & Tavern**, **Caravan Trading**, **Petitions**, **Wilds** (hunting & fishing), **Frontier Delves**, **Settler Arrivals**, and **World Map Expeditions** feed directly back into passive realm timers.
+- 🛡️ **Heroes, Frontier Delves & Raid Defense** — recruit heroes, equip forged gear (rough → mythic quality), level up with XP, embark on timed World Map expeditions, and defend your estate against AI bandit raids.
+- 👥 **Settler Families** — welcome arriving families (with feasts or housing) to grow your realm's population toward your housing cap.
 - 🔊 **Procedural Audio (SFX)** — lightweight Web Audio feedback for harvesting, building, upgrading, and UI interactions.
 - 🧪 **Command-Based Engine & Unit Tests** — pure TypeScript simulation behind a serializable `WorldTransport` layer, tested with **Vitest**.
 
@@ -45,7 +47,7 @@ AgeGame/
     │   ├── transport.ts
     │   └── types.ts
     ├── audio/sfx.ts            # Procedural sound effects
-    └── components/             # PixiJS IsometricEstate, BuildMenu, Forge, Court, Wilds...
+    └── components/             # PixiJS IsometricEstate, BuildMenu, Delves, WorldMap, Settler, Forge, Court, Wilds...
 ```
 
 ---
