@@ -1,0 +1,73 @@
+# 🏰 Dvarholm — Medieval Living Realm
+
+![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
+![PixiJS](https://img.shields.io/badge/PixiJS-v8-E91E63?style=for-the-badge&logo=pixijs&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-6-646CFF?style=for-the-badge&logo=vite&logoColor=white)
+![Vitest](https://img.shields.io/badge/Vitest-Tested-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)
+
+> **A 2.5D isometric medieval village & realm builder** powered by **React 19**, **PixiJS v8**, and a deterministic TypeScript simulation engine — featuring animated villagers with BFS pathfinding, true seasonal progression, multi-level building evolution, active mini-loops, and hand-painted art assets.
+
+---
+
+## ✨ Key Features
+
+- 🗺️ **2.5D Isometric Living Valley** — every building, farm plot, orchard, livestock pen, and decoration physically exists on the map with tight polygon hitboxes, drag-and-drop relocation, and live `zIndex` depth sorting.
+- 🚶 **Animated Villagers & BFS Pathfinding** — villagers navigate around solid structures using BFS pathfinding, dynamically switch winter cloaks, and work directly beside trees, rocks, and crops.
+- 🍂 **True Seasonal Progression** — spring, summer, autumn, and winter valley maps with seasonal mechanics (Hearth burn rate, crop growth speeds, and snow-covered building variants).
+- 🏗️ **Real-Time Construction & Upgrades** — buildings, orchards, and livestock pens feature visible scaffolding timers and evolve across multiple visual tiers (*Lv.1 → Lv.2 → Lv.3*).
+- ⚔️ **Active "While You Wait" Loops** — **Master's Forge**, **Royal Court & Tavern**, **Caravan Trading**, **Petitions**, and **Wilds** (hunting & fishing) feed directly back into passive realm timers.
+- 🔊 **Procedural Audio (SFX)** — lightweight Web Audio feedback for harvesting, building, upgrading, and UI interactions.
+- 🧪 **Command-Based Engine & Unit Tests** — pure TypeScript simulation behind a serializable `WorldTransport` layer, tested with **Vitest**.
+
+---
+
+## 📁 Project Structure
+
+```text
+AgeGame/
+├── DESIGN_BIBLE.md             # Core design laws & quality standards
+├── ART_BACKLOG.md              # Art production & asset tracking
+├── public/assets/
+│   ├── icons/                  # Hand-painted resource, recipe & UI icons
+│   ├── map/                    # Seasonal valley maps (spring/summer/autumn/winter)
+│   ├── portraits/              # NPC portraits (blacksmith, cook, knight, merchant...)
+│   ├── sprites/                # Isometric buildings, plots, winter variants & villagers
+│   └── wilds/                  # Forest glade & river pier backdrops
+├── scripts/                    # Sharp-based sprite cleaning & seasonal map generators
+└── src/
+    ├── engine/                 # Pure TS simulation, catalog, transport & BFS pathfinding
+    │   ├── simulation.ts
+    │   ├── simulation.test.ts
+    │   ├── pathfinding.ts
+    │   ├── pathfinding.test.ts
+    │   ├── catalog.ts
+    │   ├── transport.ts
+    │   └── types.ts
+    ├── audio/sfx.ts            # Procedural sound effects
+    └── components/             # PixiJS IsometricEstate, BuildMenu, Forge, Court, Wilds...
+```
+
+---
+
+## 🚀 Quick Start
+
+```bash
+# 1. Install dependencies
+npm install
+
+# 2. Start the development server
+npm run dev
+
+# 3. Run unit tests
+npm test
+
+# 4. Build for production
+npm run build
+```
+
+---
+
+## 📜 Design Philosophy
+
+See [DESIGN_BIBLE.md](./DESIGN_BIBLE.md) for the project's 9 core design laws covering world visibility, authentic medieval HUD craft, grounded physics, animations, seasonal progression, and command-based architecture.
