@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Flame, Hammer, Sparkles, X } from 'lucide-react';
+import { Crosshair, Flame, Hammer, Leaf, Shield, Sparkles, Swords, Users, X } from 'lucide-react';
 import { sfx } from '../audio/sfx';
 import { BUILDINGS, FORGE_BLUEPRINTS, type ForgeBlueprint } from '../engine/catalog';
 import { canAfford } from '../engine/simulation';
-import type { ForgeQuality, QuenchType, RealmState, ResourceKey } from '../engine/types';
+import type { ForgeQuality, HeroRole, QuenchType, RealmState, ResourceKey } from '../engine/types';
 
 interface MastersForgeProps {
   state: RealmState;
@@ -13,7 +13,6 @@ interface MastersForgeProps {
     quench: QuenchType,
     targetBuildingId?: string,
   ) => void;
-  onSellItem: (itemId: string) => void;
   onClose: () => void;
 }
 
@@ -61,6 +60,89 @@ const QUALITY_COLORS: Record<ForgeQuality, string> = {
   mythic: '#ff7b47',
 };
 
+const CLASS_STYLE: Record<HeroRole, { accent: string; iconColor: string; label: string }> = {
+  Vanguard: { accent: 'rgba(118, 168, 212, 0.55)', iconColor: '#8ebce0', label: 'Vanguard' },
+  Ranger: { accent: 'rgba(122, 184, 134, 0.55)', iconColor: '#8cc997', label: 'Ranger' },
+  Berserker: { accent: 'rgba(204, 114, 96, 0.55)', iconColor: '#d98c7a', label: 'Berserker' },
+  Herbalist: { accent: 'rgba(166, 134, 198, 0.55)', iconColor: '#bfa1de', label: 'Herbalist' },
+};
+
+function ClassRoleIcon({ role }: { role: HeroRole }) {
+  if (role === 'Vanguard') return <Shield size={11} color={CLASS_STYLE.Vanguard.iconColor} />;
+  if (role === 'Ranger') return <Crosshair size={11} color={CLASS_STYLE.Ranger.iconColor} />;
+  if (role === 'Berserker') return <Swords size={11} color={CLASS_STYLE.Berserker.iconColor} />;
+  return <Leaf size={11} color={CLASS_STYLE.Herbalist.iconColor} />;
+}
+
+interface BlueprintGroup {
+  key: string;
+  label: string;
+  accent: string;
+  role?: HeroRole | 'universal';
+  ids: string[];
+}
+
+const FORGE_GROUPS: BlueprintGroup[] = [
+  {
+    key: 'universal',
+    label: 'Estate & Universal',
+    accent: 'rgba(204, 168, 102, 0.52)',
+    role: 'universal',
+    ids: ['reinforced_beams', 'master_plowshare'],
+  },
+  {
+    key: 'vanguard',
+    label: 'Vanguard',
+    accent: CLASS_STYLE.Vanguard.accent,
+    role: 'Vanguard',
+    ids: ['iron_shortsword', 'heater_shield'],
+  },
+  {
+    key: 'berserker',
+    label: 'Berserker',
+    accent: CLASS_STYLE.Berserker.accent,
+    role: 'Berserker',
+    ids: ['bearded_axe', 'war_horn_charm'],
+  },
+  {
+    key: 'ranger',
+    label: 'Ranger',
+    accent: CLASS_STYLE.Ranger.accent,
+    role: 'Ranger',
+    ids: ['ashwood_longbow', 'buckler_bracer'],
+  },
+  {
+    key: 'herbalist',
+    label: 'Herbalist',
+    accent: CLASS_STYLE.Herbalist.accent,
+    role: 'Herbalist',
+    ids: ['elder_staff', 'runic_ward'],
+  },
+];
+
+function getBlueprintClassMeta(item: ForgeBlueprint): {
+  accent: string;
+  tooltip: string;
+} {
+  if (item.category === 'beam') {
+    return {
+      accent: 'rgba(204, 162, 92, 0.52)',
+      tooltip: 'Estate Construction Beam',
+    };
+  }
+  if (!item.allowedRoles || item.allowedRoles.length === 0) {
+    return {
+      accent: 'rgba(204, 168, 102, 0.52)',
+      tooltip: 'All Hero Classes',
+    };
+  }
+  const primary = CLASS_STYLE[item.allowedRoles[0]];
+  return {
+    accent: primary.accent,
+    tooltip: item.allowedRoles.join(' / '),
+  };
+}
+
 function scoreToQuality(score: number): ForgeQuality {
   if (score >= 94) return 'mythic';
   if (score >= 82) return 'masterwork';
@@ -75,8 +157,13 @@ function BlueprintIcon({ id }: { id: string }) {
     reinforced_beams: '/assets/icons/bp_beams.png',
     iron_shortsword: '/assets/icons/bp_shortsword.png',
     bearded_axe: '/assets/icons/bp_axe.png',
+    ashwood_longbow: '/assets/icons/icon_bow.png',
+    elder_staff: '/assets/icons/res_herbs.png',
     heater_shield: '/assets/icons/bp_shield.png',
+    buckler_bracer: '/assets/icons/bp_shield.png',
+    runic_ward: '/assets/icons/rec_salve.png',
     master_plowshare: '/assets/icons/bp_plowshare.png',
+    war_horn_charm: '/assets/icons/ui_delves.png',
   };
   return (
     <img
@@ -168,7 +255,6 @@ function drawForgedShape(
 export function MastersForge({
   state,
   onCompleteForge,
-  onSellItem,
   onClose,
 }: MastersForgeProps) {
   const [selectedBpId, setSelectedBpId] = useState<string>(FORGE_BLUEPRINTS[0].id);
@@ -191,6 +277,33 @@ export function MastersForge({
   } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const forgeImgsRef = useRef<Record<string, HTMLImageElement>>({});
+
+  useEffect(() => {
+    const manifest: Record<string, string> = {
+      anvil: '/assets/forge/anvil.png',
+      hammer: '/assets/forge/hammer.png',
+      bellows: '/assets/forge/bellows.png',
+      barrel: '/assets/forge/quench_barrel.png',
+      reinforced_beams: '/assets/icons/bp_beams.png',
+      iron_shortsword: '/assets/icons/bp_shortsword.png',
+      bearded_axe: '/assets/icons/bp_axe.png',
+      ashwood_longbow: '/assets/icons/icon_bow.png',
+      elder_staff: '/assets/icons/res_herbs.png',
+      heater_shield: '/assets/icons/bp_shield.png',
+      buckler_bracer: '/assets/icons/bp_shield.png',
+      runic_ward: '/assets/icons/rec_salve.png',
+      master_plowshare: '/assets/icons/bp_plowshare.png',
+      war_horn_charm: '/assets/icons/ui_delves.png',
+    };
+    for (const [key, src] of Object.entries(manifest)) {
+      const img = new Image();
+      img.src = src;
+      img.onload = () => {
+        forgeImgsRef.current[key] = img;
+      };
+    }
+  }, []);
   const sparksRef = useRef<Spark[]>([]);
   const hotspotRef = useRef<Hotspot | null>(null);
   const hammerSwingRef = useRef<HammerSwing | null>(null);
@@ -363,46 +476,130 @@ export function MastersForge({
           }
           ctx.clearRect(-10, -10, w + 20, h + 20);
 
-          // Brick/stone hearth archway backdrop
-          const bgGrad = ctx.createRadialGradient(w / 2, h * 0.42, 24, w / 2, h / 2, w * 0.72);
+          // Atmospheric Medieval Blacksmith Forge Interior Backdrop (stone brick walls, arched furnace hearth, flickering flames, rafters)
+          const tNow = performance.now() / 1000;
+          const bgGrad = ctx.createRadialGradient(w / 2, h * 0.36, 20, w / 2, h * 0.5, w * 0.72);
           const glowAlpha =
-            stageRef.current === 'heat' ? 0.28 + (heatRef.current / 100) * 0.4 : 0.24;
-          bgGrad.addColorStop(0, `rgba(235, 112, 36, ${glowAlpha})`);
-          bgGrad.addColorStop(0.55, '#2b1b12');
+            stageRef.current === 'heat' ? 0.36 + (heatRef.current / 100) * 0.44 : 0.30;
+          bgGrad.addColorStop(0, `rgba(245, 126, 36, ${glowAlpha})`);
+          bgGrad.addColorStop(0.45, '#331d12');
           bgGrad.addColorStop(1, '#120a06');
           ctx.fillStyle = bgGrad;
           ctx.fillRect(0, 0, w, h);
 
-          // Glowing charcoal bed behind anvil
-          ctx.fillStyle = 'rgba(255, 120, 30, 0.22)';
-          ctx.beginPath();
-          ctx.ellipse(w / 2, 92, 160, 42, 0, 0, Math.PI * 2);
-          ctx.fill();
+          // Soot-darkened stone brick wall courses
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+          ctx.lineWidth = 1;
+          for (let row = 0; row < 8; row++) {
+            const ry = row * 34;
+            ctx.beginPath();
+            ctx.moveTo(0, ry);
+            ctx.lineTo(w, ry);
+            ctx.stroke();
+            const off = (row % 2) * 28;
+            for (let col = off; col < w; col += 56) {
+              ctx.beginPath();
+              ctx.moveTo(col, ry);
+              ctx.lineTo(col, ry + 34);
+              ctx.stroke();
+            }
+          }
 
-          // Forged Iron Anvil with metallic sheen
-          const anvilGrad = ctx.createLinearGradient(0, 162, 0, 265);
-          anvilGrad.addColorStop(0, '#555259');
-          anvilGrad.addColorStop(0.4, '#323036');
-          anvilGrad.addColorStop(1, '#1c1a1e');
-          ctx.fillStyle = anvilGrad;
-          ctx.strokeStyle = '#736f78';
-          ctx.lineWidth = 2;
+          // Arched Stone Furnace Hearth in center-back
+          ctx.save();
+          ctx.fillStyle = '#1b110c';
+          ctx.strokeStyle = '#574335';
+          ctx.lineWidth = 7;
           ctx.beginPath();
-          ctx.moveTo(92, 166);
-          ctx.lineTo(448, 166);
-          ctx.lineTo(482, 184);
-          ctx.lineTo(412, 204);
-          ctx.lineTo(398, 250);
-          ctx.lineTo(428, 264);
-          ctx.lineTo(122, 264);
-          ctx.lineTo(152, 250);
-          ctx.lineTo(138, 204);
-          ctx.lineTo(72, 184);
+          ctx.arc(w / 2, 124, 96, Math.PI, 0);
+          ctx.lineTo(w / 2 + 96, 178);
+          ctx.lineTo(w / 2 - 96, 178);
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
 
-          // Blueprint-specific glowing forged steel silhouette!
+          // Roaring orange-gold coal bed & flickering furnace flames
+          const flameIntensity = stageRef.current === 'heat' ? 0.65 + (heatRef.current / 100) * 0.35 : 0.55;
+          const fireGrad = ctx.createRadialGradient(w / 2, 146, 12, w / 2, 134, 92);
+          fireGrad.addColorStop(0, `rgba(255, 232, 130, ${flameIntensity})`);
+          fireGrad.addColorStop(0.45, `rgba(245, 118, 28, ${flameIntensity * 0.85})`);
+          fireGrad.addColorStop(1, 'rgba(140, 28, 8, 0)');
+          ctx.fillStyle = fireGrad;
+          ctx.beginPath();
+          ctx.arc(w / 2, 126, 90, Math.PI, 0);
+          ctx.lineTo(w / 2 + 90, 174);
+          ctx.lineTo(w / 2 - 90, 174);
+          ctx.closePath();
+          ctx.fill();
+
+          for (let fl = 0; fl < 5; fl++) {
+            const fx = w / 2 - 52 + fl * 26;
+            const fh = (24 + Math.sin(tNow * 9 + fl * 1.7) * 9) * (0.7 + flameIntensity * 0.5);
+            ctx.fillStyle = fl % 2 === 0 ? 'rgba(255, 205, 86, 0.72)' : 'rgba(255, 124, 36, 0.68)';
+            ctx.beginPath();
+            ctx.moveTo(fx - 12, 152);
+            ctx.quadraticCurveTo(fx - 2, 152 - fh, fx + Math.sin(tNow * 7 + fl) * 4, 152 - fh - 10);
+            ctx.quadraticCurveTo(fx + 8, 152 - fh * 0.5, fx + 12, 152);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+
+          // Dark timber floor plinth beneath anvil & workshop props
+          ctx.fillStyle = 'rgba(14, 9, 6, 0.72)';
+          ctx.fillRect(0, 232, w, h - 232);
+          ctx.strokeStyle = 'rgba(181, 135, 62, 0.28)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(0, 232);
+          ctx.lineTo(w, 232);
+          ctx.stroke();
+
+          // Animated Hand-Painted Forge Bellows (left) & Quench Barrel (right)
+          const fImgs = forgeImgsRef.current;
+          if (fImgs.bellows) {
+            const pump = stageRef.current === 'heat' ? 1 - (heatRef.current / 100) * 0.14 : 1;
+            ctx.save();
+            ctx.translate(64, 152);
+            ctx.scale(1, pump);
+            ctx.drawImage(fImgs.bellows, -46, -34, 92, 68);
+            ctx.restore();
+          }
+          if (fImgs.barrel) {
+            ctx.save();
+            ctx.globalAlpha = stageRef.current === 'quench' ? 1 : 0.72;
+            ctx.drawImage(fImgs.barrel, w - 100, 134, 82, 96);
+            ctx.restore();
+          }
+
+          // Hand-Painted Iron Anvil on Oak Stump
+          if (fImgs.anvil) {
+            ctx.drawImage(fImgs.anvil, w / 2 - 148, 150, 296, 122);
+          } else {
+            const anvilGrad = ctx.createLinearGradient(0, 162, 0, 265);
+            anvilGrad.addColorStop(0, '#555259');
+            anvilGrad.addColorStop(0.4, '#323036');
+            anvilGrad.addColorStop(1, '#1c1a1e');
+            ctx.fillStyle = anvilGrad;
+            ctx.strokeStyle = '#736f78';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(92, 166);
+            ctx.lineTo(448, 166);
+            ctx.lineTo(482, 184);
+            ctx.lineTo(412, 204);
+            ctx.lineTo(398, 250);
+            ctx.lineTo(428, 264);
+            ctx.lineTo(122, 264);
+            ctx.lineTo(152, 250);
+            ctx.lineTo(138, 204);
+            ctx.lineTo(72, 184);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          // Hand-Painted Blueprint Item Sprite on the Anvil with Dynamic Incandescent Heat Glow!
           const temp =
             stageRef.current === 'idle'
               ? 24
@@ -412,13 +609,35 @@ export function MastersForge({
           const r = Math.min(255, Math.round(85 + temp * 2.0));
           const g = Math.min(242, Math.round(Math.max(0, temp - 32) * 3.1));
           const b = Math.min(185, Math.round(Math.max(0, temp - 70) * 5.0));
-          drawForgedShape(
-            ctx,
-            bpIdRef.current,
-            `rgb(${r}, ${g}, ${b})`,
-            `rgba(${r}, ${Math.max(90, g)}, 24, ${temp / 100})`,
-            temp,
-          );
+          const itemImg = forgeImgsRef.current[bpIdRef.current];
+          if (itemImg) {
+            ctx.save();
+            // Warm incandescent aura behind & around the crafted item as it heats up
+            ctx.shadowColor = `rgba(${r}, ${Math.max(95, g)}, 28, ${Math.min(1, 0.3 + temp / 95)})`;
+            ctx.shadowBlur = 14 + temp * 0.28;
+            ctx.translate(w / 2, 140);
+            ctx.drawImage(itemImg, -56, -56, 112, 112);
+            if (temp > 35) {
+              ctx.globalCompositeOperation = 'lighter';
+              ctx.globalAlpha = Math.min(0.55, (temp - 30) / 120);
+              const heatAura = ctx.createRadialGradient(0, 0, 6, 0, 0, 62);
+              heatAura.addColorStop(0, `rgb(${r}, ${g}, ${b})`);
+              heatAura.addColorStop(1, 'rgba(255, 100, 20, 0)');
+              ctx.fillStyle = heatAura;
+              ctx.beginPath();
+              ctx.arc(0, 0, 62, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+          } else {
+            drawForgedShape(
+              ctx,
+              bpIdRef.current,
+              `rgb(${r}, ${g}, ${b})`,
+              `rgba(${r}, ${Math.max(90, g)}, 24, ${temp / 100})`,
+              temp,
+            );
+          }
 
           // Active Anvil Hotspot Target
           const hs = hotspotRef.current;
@@ -441,20 +660,24 @@ export function MastersForge({
             ctx.stroke();
           }
 
-          // Animated Swinging Blacksmith Hammer!
+          // Animated Swinging Hand-Painted Blacksmith Hammer!
           const sw = hammerSwingRef.current;
           if (sw) {
             ctx.save();
             ctx.translate(sw.x + 48, sw.y - 10);
             const angle = -1.1 + Math.sin(sw.progress * Math.PI) * 1.25;
             ctx.rotate(angle);
-            ctx.fillStyle = '#754926';
-            ctx.fillRect(-58, -4, 62, 8);
-            ctx.fillStyle = '#6b727a';
-            ctx.strokeStyle = '#c5cdd6';
-            ctx.lineWidth = 1.5;
-            ctx.fillRect(-72, -16, 22, 32);
-            ctx.strokeRect(-72, -16, 22, 32);
+            if (forgeImgsRef.current.hammer) {
+              ctx.drawImage(forgeImgsRef.current.hammer, -76, -42, 86, 86);
+            } else {
+              ctx.fillStyle = '#754926';
+              ctx.fillRect(-58, -4, 62, 8);
+              ctx.fillStyle = '#6b727a';
+              ctx.strokeStyle = '#c5cdd6';
+              ctx.lineWidth = 1.5;
+              ctx.fillRect(-72, -16, 22, 32);
+              ctx.strokeRect(-72, -16, 22, 32);
+            }
             ctx.restore();
           }
 
@@ -617,43 +840,86 @@ export function MastersForge({
 
           {forgeTab === 'anvil' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {/* Sleek Horizontal Blueprint Selector Strip */}
-              <div className="forge-bp-strip">
-                {FORGE_BLUEPRINTS.map((item) => (
-                  <button
-                    key={item.id}
-                    className={`forge-bp-pill ${selectedBpId === item.id ? 'active' : ''}`}
-                    disabled={stage !== 'idle' && stage !== 'result'}
-                    onClick={() => setSelectedBpId(item.id)}
-                    title={item.description}
-                  >
-                    <BlueprintIcon id={item.id} />
-                    <div className="forge-bp-meta">
-                      <span className="forge-bp-title">{item.name}</span>
-                      <span className="ck-mini-cost">
-                        {Object.entries(item.cost).map(([k, v]) => {
-                          const key = k as ResourceKey;
-                          const ok = state.resources[key] >= (v ?? 0);
+              {/* Cleanly Grouped Blueprint Rows (5 Class Groups × 2 Equal Cards, Subtle Medieval Accents) */}
+              <div className="forge-bp-groups">
+                {FORGE_GROUPS.map((grp) => {
+                  const items = grp.ids
+                    .map((id) => FORGE_BLUEPRINTS.find((b) => b.id === id))
+                    .filter((b): b is ForgeBlueprint => Boolean(b));
+                  return (
+                    <div key={grp.key} className="forge-bp-group">
+                      <div className="forge-bp-group-head">
+                        {grp.role === 'universal' ? (
+                          <Hammer size={10} color="#cbb082" />
+                        ) : grp.role ? (
+                          <ClassRoleIcon role={grp.role} />
+                        ) : null}
+                        <span>{grp.label}</span>
+                      </div>
+                      <div className="forge-bp-strip">
+                        {items.map((item) => {
+                          const cm = getBlueprintClassMeta(item);
+                          const isSelected = selectedBpId === item.id;
+                          const titleClass =
+                            item.name.length > 22
+                              ? 'forge-bp-title tight'
+                              : item.name.length > 16
+                                ? 'forge-bp-title compact'
+                                : 'forge-bp-title';
                           return (
-                            <span
-                              key={k}
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 2,
-                                color: ok ? '#e8d5b3' : '#d68e85',
-                                marginRight: 4,
-                              }}
+                            <button
+                              key={item.id}
+                              className={`forge-bp-pill ${isSelected ? 'active' : ''}`}
+                              style={{ borderLeftColor: cm.accent }}
+                              disabled={stage !== 'idle' && stage !== 'result'}
+                              onClick={() => setSelectedBpId(item.id)}
+                              title={`${item.name} (${cm.tooltip}) — ${item.description}`}
                             >
-                              <img src={RESOURCE_ICON[key]} alt={k} />
-                              {v}
-                            </span>
+                              <BlueprintIcon id={item.id} />
+                              <div className="forge-bp-meta">
+                                <div className="forge-bp-toprow">
+                                  <span className={titleClass}>{item.name}</span>
+                                  <span className="forge-class-badge" title={cm.tooltip}>
+                                    {item.category === 'beam' ? (
+                                      <Hammer size={10} color="#cbb082" />
+                                    ) : !item.allowedRoles || item.allowedRoles.length === 0 ? (
+                                      <Users size={10} color="#cbb082" />
+                                    ) : (
+                                      item.allowedRoles.map((r) => (
+                                        <ClassRoleIcon key={r} role={r} />
+                                      ))
+                                    )}
+                                  </span>
+                                </div>
+                                <span className="ck-mini-cost">
+                                  {Object.entries(item.cost).map(([k, v]) => {
+                                    const key = k as ResourceKey;
+                                    const ok = state.resources[key] >= (v ?? 0);
+                                    return (
+                                      <span
+                                        key={k}
+                                        className={ok ? '' : 'missing-val'}
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 2,
+                                          marginRight: 5,
+                                        }}
+                                      >
+                                        <img src={RESOURCE_ICON[key]} alt={k} />
+                                        {v}
+                                      </span>
+                                    );
+                                  })}
+                                </span>
+                              </div>
+                            </button>
                           );
                         })}
-                      </span>
+                      </div>
                     </div>
-                  </button>
-                ))}
+                  );
+                })}
               </div>
 
               {/* Anvil Canvas (centered cleanly!) */}
@@ -681,19 +947,26 @@ export function MastersForge({
                   }}
                 >
                   <div style={{ fontSize: 12, color: '#e6d3b3', maxWidth: 500 }}>
-                    <strong style={{ color: '#ffe5a3' }}>{bp.name}:</strong> {bp.description}
+                    <strong style={{ color: '#ffe5a3' }}>{bp.name}</strong>
+                    {bp.allowedRoles && bp.allowedRoles.length > 0 && (
+                      <span style={{ color: '#7cd4ff', marginLeft: 6, fontSize: 11, fontWeight: 700 }}>
+                        [{bp.allowedRoles.join(' / ')}]
+                      </span>
+                    )}
+                    {': '}
+                    {bp.description}
                   </div>
                   {bp.category === 'beam' && (
                     <div
                       style={{
                         fontSize: 11.5,
-                        color: activeBuild ? '#9ff28d' : '#f0b86e',
+                        color: activeBuild ? '#9ff28d' : '#f5cb5c',
                         fontWeight: 600,
                       }}
                     >
                       {activeBuild
-                        ? `Active target: Shaves construction time off ${activeBuildLabel}`
-                        : `No active construction — beams will be sold to the Royal Mason for ~${bp.baseGold}g+`}
+                        ? `Active target: Shaves construction time off ${activeBuildLabel} (Stockpiled: ${state.storedBeams ?? 0})`
+                        : `No active build — beams will be stockpiled in your yard (Stockpiled: ${state.storedBeams ?? 0})`}
                     </div>
                   )}
                   <button
@@ -753,7 +1026,7 @@ export function MastersForge({
                     >
                       {activeBuild
                         ? `Cool & Deliver Beams to ${activeBuildLabel}`
-                        : 'Cool & Deliver Beams to Royal Mason (+Gold)'}
+                        : 'Cool & Stockpile Beams in Yard'}
                     </button>
                   ) : (
                     <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
@@ -795,8 +1068,8 @@ export function MastersForge({
                     {resultInfo.isBeam
                       ? resultInfo.shavedBuild
                         ? 'Build timer shaved!'
-                        : 'Sold to mason for Gold!'
-                      : 'Stored in Armory'}
+                        : `Stockpiled in Yard (${state.storedBeams ?? 0} Beams)`
+                      : 'Stored in Armory (Equip in Warband or Trade at Caravan)'}
                   </div>
                   <button
                     className="parchment-btn gold"
@@ -810,6 +1083,9 @@ export function MastersForge({
             </div>
           ) : (
             <div className="armory-list" style={{ maxHeight: 360 }}>
+              <div style={{ fontSize: 11, color: '#d5c19e', padding: '4px 6px', borderBottom: '1px solid rgba(181,135,62,0.25)', marginBottom: 4 }}>
+                Stockpiled Construction Beams: <strong style={{ color: '#f5cb5c' }}>{state.storedBeams ?? 0}</strong> · Trade forged gear with the Visiting Caravan.
+              </div>
               {(state.inventory ?? []).length === 0 ? (
                 <div style={{ fontSize: 12, color: '#a8967a', textAlign: 'center', padding: 24 }}>
                   No forged gear yet — forge weapons or armor at the Anvil!
@@ -833,19 +1109,17 @@ export function MastersForge({
                       >
                         {item.quality} {item.name}
                       </div>
-                      <div style={{ fontSize: 11, color: '#bfb097' }}>Power {item.power}</div>
+                      <div style={{ fontSize: 11, color: '#bfb097' }}>
+                        Power {item.power}
+                        {item.allowedRoles && item.allowedRoles.length > 0
+                          ? ` · ${item.allowedRoles.join('/')}`
+                          : ' · All Classes'}
+                      </div>
                     </div>
-                    <button
-                      className="parchment-btn gold"
-                      style={{ padding: '5px 10px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                      onClick={() => {
-                        sfx.playCoin();
-                        onSellItem(item.id);
-                      }}
-                    >
-                      <img src="/assets/icons/res_gold.png" alt="g" style={{ width: 13, height: 13 }} />
-                      Sell {item.sellGold}
-                    </button>
+                    <span style={{ fontSize: 10, color: '#a8967a', textAlign: 'right' }}>
+                      Caravan Value<br />
+                      <strong style={{ color: '#f5cb5c' }}>~{item.sellGold}g</strong>
+                    </span>
                   </div>
                 ))
               )}

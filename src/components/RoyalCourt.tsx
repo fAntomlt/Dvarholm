@@ -10,6 +10,7 @@ interface RoyalCourtProps {
   now: number;
   onDiceSettle: (goldDelta: number) => void;
   onStartCraft: (recipeId: ArtisanalKey) => void;
+  onClaimCraft: (jobId: string, recipeId: ArtisanalKey) => void;
   onClose: () => void;
 }
 
@@ -66,6 +67,7 @@ export function RoyalCourt({
   now,
   onDiceSettle,
   onStartCraft,
+  onClaimCraft,
   onClose,
 }: RoyalCourtProps) {
   const [tab, setTab] = useState<TavernTab>('dice');
@@ -288,6 +290,7 @@ export function RoyalCourt({
                     {(state.craftingQueue ?? []).map((j) => {
                       const total = Math.max(1, j.endsAt - j.startedAt);
                       const remMs = Math.max(0, j.endsAt - now);
+                      const done = remMs <= 0;
                       const rem = Math.ceil(remMs / 1000);
                       const pct = Math.min(100, ((total - remMs) / total) * 100);
                       return (
@@ -297,12 +300,25 @@ export function RoyalCourt({
                             <span style={{ flex: 1, fontSize: 12, fontWeight: 700, color: '#f2e0be' }}>
                               {ARTISANAL_RECIPES[j.recipeId].name}
                             </span>
-                            <strong style={{ color: '#e6c373', fontSize: 12 }}>{rem}s</strong>
+                            {done ? (
+                              <button
+                                className="parchment-btn gold"
+                                style={{ padding: '4px 12px', fontSize: 11 }}
+                                onClick={() => {
+                                  sfx.playFanfare();
+                                  onClaimCraft(j.id, j.recipeId);
+                                }}
+                              >
+                                Take
+                              </button>
+                            ) : (
+                              <strong style={{ color: '#e6c373', fontSize: 12 }}>{rem}s</strong>
+                            )}
                           </div>
                           <div className="queue-bar" style={{ height: 5, marginTop: 4 }}>
                             <div
                               className="queue-bar-fill"
-                              style={{ width: `${pct}%`, background: '#8db87d' }}
+                              style={{ width: `${pct}%`, background: done ? '#f5cb5c' : '#8db87d' }}
                             />
                           </div>
                         </div>

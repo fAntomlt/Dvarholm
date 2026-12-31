@@ -7,10 +7,8 @@ interface WildsActivityProps {
   state: RealmState;
   season: Season;
   onUpgradeRod: () => void;
-  onBuyBait: (kind: 'worm' | 'lure', amount: number) => void;
   onConsumeBait: (kind: 'worm' | 'lure') => void;
   onUpgradeBow: () => void;
-  onBuyArrows: (amount: number) => void;
   onConsumeArrow: () => void;
   onClaimCatch: (
     resource: ResourceKey,
@@ -131,19 +129,16 @@ export function WildsActivity({
   state,
   season,
   onUpgradeRod,
-  onBuyBait,
   onConsumeBait,
   onUpgradeBow,
-  onBuyArrows,
   onConsumeArrow,
   onClaimCatch,
   onClose,
 }: WildsActivityProps) {
   const [mode, setMode] = useState<WildsMode>('fishing');
   const [baitKind, setBaitKind] = useState<'worm' | 'lure'>('worm');
-  const [buyQty, setBuyQty] = useState<number>(5);
-  const [arrowQty, setArrowQty] = useState<number>(6);
   const [fishPhase, setFishPhase] = useState<'ready' | 'reeling'>('ready');
+  const [huntActive, setHuntActive] = useState(false);
   const [lootPopups, setLootPopups] = useState<LootPopup[]>([]);
 
   const fg = state.fishingGear ?? { rodLevel: 1, worms: 0, lures: 0 };
@@ -155,6 +150,7 @@ export function WildsActivity({
   const holdingRef = useRef(false);
   const modeRef = useRef(mode);
   const fishPhaseRef = useRef(fishPhase);
+  const huntActiveRef = useRef(huntActive);
   const currentFishRef = useRef<FishSpec>(rollSeasonalFish(season, fg.rodLevel, 'worm'));
   const onClaimCatchRef = useRef(onClaimCatch);
   const rodLevelRef = useRef(fg.rodLevel);
@@ -165,6 +161,16 @@ export function WildsActivity({
   const popupTimersRef = useRef<Set<number>>(new Set());
   const riverBgRef = useRef<HTMLImageElement | null>(null);
   const forestBgRef = useRef<HTMLImageElement | null>(null);
+  const wildsSpritesRef = useRef<{
+    fish?: HTMLImageElement;
+    stag?: HTMLImageElement;
+    boar?: HTMLImageElement;
+    fox?: HTMLImageElement;
+    villager?: HTMLImageElement;
+    rod?: HTMLImageElement;
+    bow?: HTMLImageElement;
+    arrow?: HTMLImageElement;
+  }>({});
 
   useEffect(() => {
     const rImg = new Image();
@@ -177,10 +183,29 @@ export function WildsActivity({
     fImg.onload = () => {
       forestBgRef.current = fImg;
     };
+    const loadSp = (
+      src: string,
+      key: 'fish' | 'stag' | 'boar' | 'fox' | 'villager' | 'rod' | 'bow' | 'arrow',
+    ) => {
+      const img = new Image();
+      img.src = src;
+      img.onload = () => {
+        wildsSpritesRef.current[key] = img;
+      };
+    };
+    loadSp('/assets/wilds/fish_trout.png', 'fish');
+    loadSp('/assets/wilds/animal_stag.png', 'stag');
+    loadSp('/assets/wilds/animal_boar.png', 'boar');
+    loadSp('/assets/wilds/animal_fox.png', 'fox');
+    loadSp('/assets/sprites/villager_walk_2.png', 'villager');
+    loadSp('/assets/icons/icon_rod.png', 'rod');
+    loadSp('/assets/icons/icon_bow.png', 'bow');
+    loadSp('/assets/icons/icon_arrow.png', 'arrow');
   }, []);
 
   modeRef.current = mode;
   fishPhaseRef.current = fishPhase;
+  huntActiveRef.current = huntActive;
   onClaimCatchRef.current = onClaimCatch;
   rodLevelRef.current = fg.rodLevel;
   bowLevelRef.current = hg.bowLevel;
@@ -384,6 +409,8 @@ export function WildsActivity({
                 isBullseye ? '#ffcf5c' : '#8fe87e',
                 isBullseye ? 'BULLSEYE!' : undefined,
               );
+              huntActiveRef.current = false;
+              setHuntActive(false);
               respawnQuarry();
             } else {
               sfx.playAnvilStrike(0, false);
@@ -426,35 +453,29 @@ export function WildsActivity({
               ctx.stroke();
             }
 
-            // Wooden Pier + Illustrated Fisher NPC
-            ctx.fillStyle = '#5e3b1f';
-            ctx.fillRect(0, 175, 138, 16);
-            ctx.fillRect(24, 191, 10, 70);
-            ctx.fillRect(108, 191, 10, 70);
-
-            const bob = Math.sin(elapsed * (fishPhaseRef.current === 'reeling' ? 8 : 2.2)) * 2.5;
-            ctx.fillStyle = '#36593d';
-            ctx.beginPath();
-            ctx.roundRect(54, 128 + bob, 28, 46, 6);
-            ctx.fill();
-            ctx.fillStyle = '#e8ba92';
-            ctx.beginPath();
-            ctx.arc(68, 114 + bob, 12, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = '#c9a35b';
-            ctx.beginPath();
-            ctx.ellipse(68, 104 + bob, 18, 5, 0, 0, Math.PI * 2);
-            ctx.fill();
-
-            // Tier-colored Fishing Rod + Bending Line
-            const rodTipX = 165;
-            const rodTipY = 76 + (fishPhaseRef.current === 'reeling' ? Math.sin(elapsed * 12) * 8 : 0);
-            ctx.strokeStyle = curRodTier.color;
-            ctx.lineWidth = 3.5;
-            ctx.beginPath();
-            ctx.moveTo(80, 144 + bob);
-            ctx.quadraticCurveTo(122, 95, rodTipX, rodTipY);
-            ctx.stroke();
+            // Hand-Painted Fisher Sprite & Rod on the River Pier
+            const bob = Math.sin(elapsed * (fishPhaseRef.current === 'reeling' ? 8 : 2.2)) * 2.0;
+            const vilImg = wildsSpritesRef.current.villager;
+            if (vilImg) {
+              ctx.drawImage(vilImg, 28, 108 + bob, 68, 96);
+            }
+            const rodImg = wildsSpritesRef.current.rod;
+            const rodTipX = 162;
+            const rodTipY = 78 + (fishPhaseRef.current === 'reeling' ? Math.sin(elapsed * 12) * 8 : 0);
+            if (rodImg) {
+              ctx.save();
+              ctx.translate(82, 146 + bob);
+              ctx.rotate(-0.42 + (fishPhaseRef.current === 'reeling' ? Math.sin(elapsed * 12) * 0.08 : 0));
+              ctx.drawImage(rodImg, -8, -68, 76, 76);
+              ctx.restore();
+            } else {
+              ctx.strokeStyle = curRodTier.color;
+              ctx.lineWidth = 3.5;
+              ctx.beginPath();
+              ctx.moveTo(80, 144 + bob);
+              ctx.quadraticCurveTo(122, 95, rodTipX, rodTipY);
+              ctx.stroke();
+            }
 
             ctx.strokeStyle = 'rgba(240, 248, 255, 0.78)';
             ctx.lineWidth = 1.4;
@@ -477,48 +498,37 @@ export function WildsActivity({
             ctx.fillRect(236, barYRef.current - netHalfH, 44, netHalfH * 2);
             ctx.strokeRect(236, barYRef.current - netHalfH, 44, netHalfH * 2);
 
-            // Rarity-Glowing Distinct Fish!
+            // ONLY reveal fish & rarity glow once the player has cast their line (no pre-cast peeking!)
             const f = currentFishRef.current;
-            const sz = f.size;
-            ctx.save();
-            ctx.translate(258, fishYRef.current);
-            ctx.shadowColor = f.glow;
-            ctx.shadowBlur = f.rarity === 'common' ? 8 : 20;
-            ctx.fillStyle = f.body;
-            ctx.beginPath();
-            ctx.ellipse(0, 0, 15 * sz, 8 * sz, 0, 0, Math.PI * 2);
-            ctx.fill();
-            // Tail fin
-            ctx.beginPath();
-            ctx.moveTo(-13 * sz, 0);
-            ctx.lineTo(-21 * sz, -7 * sz);
-            ctx.lineTo(-21 * sz, 7 * sz);
-            ctx.closePath();
-            ctx.fill();
-            // Crown/dorsal fin for Epic & Legendary
-            if (f.rarity === 'epic' || f.rarity === 'legendary') {
-              ctx.fillStyle = '#fff5b8';
-              ctx.beginPath();
-              ctx.moveTo(-4 * sz, -7 * sz);
-              ctx.lineTo(2 * sz, -14 * sz);
-              ctx.lineTo(6 * sz, -6 * sz);
-              ctx.closePath();
-              ctx.fill();
+            if (fishPhaseRef.current === 'reeling') {
+              const sz = f.size;
+              ctx.save();
+              ctx.translate(258, fishYRef.current);
+              ctx.shadowColor = f.glow;
+              ctx.shadowBlur = f.rarity === 'common' ? 10 : 22;
+              const fishImg = wildsSpritesRef.current.fish;
+              if (fishImg) {
+                const fw = 40 * sz;
+                const fh = 24 * sz;
+                ctx.rotate(Math.sin(elapsed * 8) * 0.08);
+                ctx.drawImage(fishImg, -fw / 2, -fh / 2, fw, fh);
+              } else {
+                ctx.fillStyle = f.body;
+                ctx.beginPath();
+                ctx.ellipse(0, 0, 15 * sz, 8 * sz, 0, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              ctx.restore();
             }
-            // Eye
-            ctx.shadowBlur = 0;
-            ctx.fillStyle = '#111921';
-            ctx.beginPath();
-            ctx.arc(8 * sz, -2 * sz, 2, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
 
-            // Catch Progress Bar
+            // Catch Progress Bar (neutral brass while idle so rarity color is never leaked before Cast!)
             ctx.fillStyle = 'rgba(0,0,0,0.6)';
             ctx.fillRect(298, 24, 16, 212);
-            const progH = (catchProgRef.current / 100) * 212;
-            ctx.fillStyle = f.body;
-            ctx.fillRect(298, 236 - progH, 16, progH);
+            if (fishPhaseRef.current === 'reeling') {
+              const progH = (catchProgRef.current / 100) * 212;
+              ctx.fillStyle = f.body;
+              ctx.fillRect(298, 236 - progH, 16, progH);
+            }
           } else {
             if (forestBgRef.current) {
               ctx.drawImage(forestBgRef.current, 0, 0, w, h);
@@ -532,52 +542,55 @@ export function WildsActivity({
               ctx.fillRect(0, 0, w, h);
             }
 
-            // Illustrated Medieval Hunter NPC kneeling bottom-left
-            ctx.fillStyle = '#324f2d';
-            ctx.beginPath();
-            ctx.roundRect(22, 198, 30, 56, 8);
-            ctx.fill();
-            ctx.fillStyle = '#e8ba92';
-            ctx.beginPath();
-            ctx.arc(38, 186, 11, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = '#243b20';
-            ctx.beginPath();
-            ctx.arc(38, 184, 12, Math.PI, 0);
-            ctx.fill();
-
-            // Tier-Colored Animated Bow
-            ctx.strokeStyle = curBowTier.color;
-            ctx.lineWidth = 3.2;
-            ctx.beginPath();
-            ctx.arc(54, 206, 18 + drawChargeRef.current * 4, -Math.PI * 0.45, Math.PI * 0.45);
-            ctx.stroke();
-
-            // Animated Bounding Quarry
-            const q = quarryRef.current;
-            const bound = Math.abs(Math.sin(elapsed * 9)) * 6;
-            const dir = q.vx >= 0 ? 1 : -1;
-            ctx.save();
-            ctx.translate(q.x, q.y - bound);
-            ctx.scale(dir, 1);
-            ctx.fillStyle = q.kind === 'fox' ? '#dce6f0' : q.kind === 'stag' ? '#a66b38' : '#5e4334';
-            ctx.beginPath();
-            ctx.ellipse(0, 0, 22, 11, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.beginPath();
-            ctx.arc(20, -10, 8, 0, Math.PI * 2);
-            ctx.fill();
-            if (q.kind === 'stag') {
-              ctx.strokeStyle = '#e6d3b3';
-              ctx.lineWidth = 2;
+            // Hand-Painted Medieval Hunter Sprite & Recurve Bow (bottom-left)
+            const vilImg = wildsSpritesRef.current.villager;
+            if (vilImg) {
+              ctx.drawImage(vilImg, 12, 152, 66, 94);
+            }
+            const bowImg = wildsSpritesRef.current.bow;
+            if (bowImg) {
+              ctx.save();
+              ctx.translate(64, 196);
+              const aimAngle = Math.atan2(aimPosRef.current.y - 196, aimPosRef.current.x - 64);
+              ctx.rotate(Math.max(-0.8, Math.min(0.4, aimAngle)));
+              const drawStretch = 1 + drawChargeRef.current * 0.14;
+              ctx.scale(drawStretch, 1);
+              ctx.drawImage(bowImg, -22, -26, 48, 52);
+              ctx.restore();
+            } else {
+              ctx.strokeStyle = curBowTier.color;
+              ctx.lineWidth = 3.2;
               ctx.beginPath();
-              ctx.moveTo(22, -16);
-              ctx.lineTo(28, -28);
-              ctx.moveTo(24, -22);
-              ctx.lineTo(18, -28);
+              ctx.arc(54, 206, 18 + drawChargeRef.current * 4, -Math.PI * 0.45, Math.PI * 0.45);
               ctx.stroke();
             }
-            ctx.restore();
+
+            // ONLY reveal bounding quarry once the player starts tracking/hunting (no pre-hunt peeking!)
+            if (huntActiveRef.current) {
+              const q = quarryRef.current;
+              const bound = Math.abs(Math.sin(elapsed * 9)) * 6;
+              const dir = q.vx >= 0 ? 1 : -1;
+              const qImg =
+                q.kind === 'stag'
+                  ? wildsSpritesRef.current.stag
+                  : q.kind === 'boar'
+                    ? wildsSpritesRef.current.boar
+                    : wildsSpritesRef.current.fox;
+              ctx.save();
+              ctx.translate(q.x, q.y - bound);
+              ctx.scale(dir, 1);
+              if (qImg) {
+                const qw = q.kind === 'stag' ? 76 : q.kind === 'boar' ? 64 : 58;
+                const qh = q.kind === 'stag' ? 66 : q.kind === 'boar' ? 46 : 44;
+                ctx.drawImage(qImg, -qw / 2, -qh / 2, qw, qh);
+              } else {
+                ctx.fillStyle = q.kind === 'fox' ? '#dce6f0' : q.kind === 'stag' ? '#a66b38' : '#5e4334';
+                ctx.beginPath();
+                ctx.ellipse(0, 0, 22, 11, 0, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              ctx.restore();
+            }
 
             // Flying Arrow
             const arr = arrowRef.current;
@@ -686,11 +699,12 @@ export function WildsActivity({
           {mode === 'fishing' ? (
             <div className="tool-perk-card">
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <svg viewBox="0 0 44 44" width="38" height="38" className="tool-icon-box">
-                  <path d="M8,36 Q18,16 36,8" fill="none" stroke={rodTier.color} strokeWidth="3.5" strokeLinecap="round" />
-                  <line x1="36" y1="8" x2="36" y2="30" stroke="#e6f4ff" strokeWidth="1.4" />
-                  <circle cx="36" cy="32" r="3" fill="#ffbe42" />
-                </svg>
+                <img
+                  src="/assets/icons/icon_rod.png"
+                  alt="Fishing Rod"
+                  className="tool-icon-box"
+                  style={{ width: 38, height: 38, objectFit: 'contain', padding: 3 }}
+                />
                 <div>
                   <div style={{ fontWeight: 700, fontSize: 13, color: '#ffe5a3' }}>
                     {rodTier.name} <span style={{ opacity: 0.7 }}>Lv.{fg.rodLevel}</span>
@@ -742,11 +756,12 @@ export function WildsActivity({
           ) : (
             <div className="tool-perk-card">
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <svg viewBox="0 0 44 44" width="38" height="38" className="tool-icon-box">
-                  <path d="M14,6 Q34,22 14,38" fill="none" stroke={bowTier.color} strokeWidth="3.5" strokeLinecap="round" />
-                  <line x1="14" y1="6" x2="14" y2="38" stroke="#e6d3b3" strokeWidth="1.2" />
-                  <line x1="10" y1="22" x2="36" y2="22" stroke="#ffe580" strokeWidth="2.2" />
-                </svg>
+                <img
+                  src="/assets/icons/icon_bow.png"
+                  alt="Bow"
+                  className="tool-icon-box"
+                  style={{ width: 38, height: 38, objectFit: 'contain', padding: 3 }}
+                />
                 <div>
                   <div style={{ fontWeight: 700, fontSize: 13, color: '#ffe5a3' }}>
                     {bowTier.name} <span style={{ opacity: 0.7 }}>Lv.{hg.bowLevel}</span>
@@ -793,7 +808,7 @@ export function WildsActivity({
             </div>
           )}
 
-          {/* Clear Bait / Quiver Selector + Typed Quantity Buy Box */}
+          {/* Bait / Quiver Selector (Supplies purchased exclusively from the Visiting Caravan!) */}
           {mode === 'fishing' ? (
             <div className="wilds-supply-strip">
               <div className="wilds-bait-group">
@@ -801,9 +816,7 @@ export function WildsActivity({
                   className={`wilds-bait-tile ${baitKind === 'worm' ? 'active' : ''}`}
                   onClick={() => setBaitKind('worm')}
                 >
-                  <svg viewBox="0 0 24 24" width="18" height="18">
-                    <path d="M4,16 Q9,6 13,13 Q17,19 20,8" fill="none" stroke="#e08982" strokeWidth="3.2" strokeLinecap="round" />
-                  </svg>
+                  <img src="/assets/icons/icon_worm.png" alt="Worms" style={{ width: 22, height: 22, objectFit: 'contain' }} />
                   <div>
                     <div className="wilds-bait-name">Worms</div>
                     <div className="wilds-bait-stock">Owned: {fg.worms}</div>
@@ -813,10 +826,7 @@ export function WildsActivity({
                   className={`wilds-bait-tile ${baitKind === 'lure' ? 'active' : ''}`}
                   onClick={() => setBaitKind('lure')}
                 >
-                  <svg viewBox="0 0 24 24" width="18" height="18">
-                    <ellipse cx="11" cy="12" rx="7" ry="4" fill="#ffbe42" />
-                    <path d="M17,12 L22,8 L22,16 Z" fill="#ff5e47" />
-                  </svg>
+                  <img src="/assets/icons/icon_lure.png" alt="Golden Lures" style={{ width: 22, height: 22, objectFit: 'contain' }} />
                   <div>
                     <div className="wilds-bait-name">Golden Lures</div>
                     <div className="wilds-bait-stock">Owned: {fg.lures}</div>
@@ -824,81 +834,24 @@ export function WildsActivity({
                 </button>
               </div>
 
-              <div className="wilds-buy-box">
-                <span className="wilds-buy-label">
-                  Buy {baitKind === 'worm' ? 'Worms' : 'Lures'}:
-                </span>
-                <input
-                  type="number"
-                  min={1}
-                  max={99}
-                  value={buyQty}
-                  onChange={(e) => setBuyQty(Math.max(1, Math.min(99, Math.floor(Number(e.target.value) || 1))))}
-                  className="wilds-qty-input"
-                  aria-label="Quantity to buy"
-                />
-                <button
-                  className="parchment-btn gold ck-bait-btn"
-                  disabled={state.resources.gold < (baitKind === 'worm' ? 6 : 32) * buyQty}
-                  onClick={() => {
-                    sfx.playCoin();
-                    onBuyBait(baitKind, buyQty);
-                  }}
-                >
-                  Buy
-                  <span
-                    className={`ck-mini-cost ${
-                      state.resources.gold < (baitKind === 'worm' ? 6 : 32) * buyQty ? 'missing-val' : ''
-                    }`}
-                  >
-                    <img src="/assets/icons/res_gold.png" alt="" />
-                    {(baitKind === 'worm' ? 6 : 32) * buyQty}
-                  </span>
-                </button>
+              <div className="wilds-caravan-note">
+                <img src="/assets/icons/res_gold.png" alt="" style={{ width: 15, height: 15 }} />
+                <span>Restock bait at the Visiting Caravan</span>
               </div>
             </div>
           ) : (
             <div className="wilds-supply-strip">
               <div className="wilds-bait-tile active" style={{ cursor: 'default' }}>
-                <svg viewBox="0 0 24 24" width="18" height="18">
-                  <line x1="4" y1="20" x2="19" y2="5" stroke="#d9b37c" strokeWidth="2.5" />
-                  <polygon points="20,4 14,5 19,10" fill="#d4dee6" />
-                </svg>
+                <img src="/assets/icons/icon_arrow.png" alt="Arrows" style={{ width: 22, height: 22, objectFit: 'contain' }} />
                 <div>
                   <div className="wilds-bait-name">Hunting Arrows</div>
                   <div className="wilds-bait-stock">Quiver: {hg.arrows}</div>
                 </div>
               </div>
 
-              <div className="wilds-buy-box">
-                <span className="wilds-buy-label">Buy Arrows:</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={99}
-                  value={arrowQty}
-                  onChange={(e) => setArrowQty(Math.max(1, Math.min(99, Math.floor(Number(e.target.value) || 1))))}
-                  className="wilds-qty-input"
-                  aria-label="Arrows to buy"
-                />
-                <button
-                  className="parchment-btn gold ck-bait-btn"
-                  disabled={state.resources.gold < 8 * arrowQty || state.resources.wood < 2 * arrowQty}
-                  onClick={() => {
-                    sfx.playCoin();
-                    onBuyArrows(arrowQty);
-                  }}
-                >
-                  Buy
-                  <span className="ck-mini-cost">
-                    <span className={state.resources.gold < 8 * arrowQty ? 'missing-val' : ''}>
-                      <img src="/assets/icons/res_gold.png" alt="" />{8 * arrowQty}
-                    </span>
-                    <span className={state.resources.wood < 2 * arrowQty ? 'missing-val' : ''} style={{ marginLeft: 3 }}>
-                      <img src="/assets/icons/res_wood.png" alt="" />{2 * arrowQty}
-                    </span>
-                  </span>
-                </button>
+              <div className="wilds-caravan-note">
+                <img src="/assets/icons/res_gold.png" alt="" style={{ width: 15, height: 15 }} />
+                <span>Restock arrows at the Visiting Caravan</span>
               </div>
             </div>
           )}
@@ -921,7 +874,7 @@ export function WildsActivity({
               onMouseDown={() => {
                 if (mode === 'fishing') {
                   holdingRef.current = true;
-                } else if (arrowsRef.current > 0 && !arrowRef.current) {
+                } else if (huntActive && arrowsRef.current > 0 && !arrowRef.current) {
                   drawingBowRef.current = true;
                   drawChargeRef.current = 0.15;
                 }
@@ -983,6 +936,18 @@ export function WildsActivity({
             ) : (
               <div className="wilds-hint">Hold Click or Space to keep the amber net over the fish!</div>
             )
+          ) : !huntActive ? (
+            <button
+              className="parchment-btn gold"
+              style={{ padding: '8px 28px', display: 'flex', alignItems: 'center', gap: 6 }}
+              disabled={hg.arrows <= 0}
+              onClick={() => {
+                respawnQuarry();
+                setHuntActive(true);
+              }}
+            >
+              <Crosshair size={15} /> Track Quarry ({hg.arrows} Arrows)
+            </button>
           ) : (
             <div className="wilds-hint">Aim with mouse · Hold Click to draw bow · Release to fire!</div>
           )}
