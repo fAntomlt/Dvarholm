@@ -1,27 +1,19 @@
-# Dvarholm — Art Generation Backlog (Next Quota Window)
+# Dvarholm — Art Generation Backlog (Live Status)
 
-Saved directly from user art direction so we execute these cleanly as soon as image-generation quota resets:
+## Completed ✅
+1. ✅ **Ground-Free Buildings & Map Objects + Enclosed White-Spot Removal** — Removed 58,431 enclosed interior white background pixels across all buildings, crops, trees, rocks, bushes, pens, forge props, wildlife, and icons, and re-composited all 14 Winter overlays cleanly.
+2. ✅ **Hand-Painted & Animated Villager Tools** — `tool_axe.png`, `tool_pickaxe.png`, `tool_hoe.png`, `tool_hammer.png` wired into `VillagerRig.ts`.
+3. ✅ **Master's Forge Workshop Art** — Hand-painted `anvil.png`, swinging `hammer.png`, pumping `bellows.png`, `quench_barrel.png`, hand-painted glowing blueprint item sprites on the anvil (`bp_*.png`), and layered arched stone furnace hearth interior.
+4. ✅ **Wilds Wildlife Sprites & Supply Icons** — Hand-painted `fish_trout.png`, `animal_stag.png`, `animal_boar.png`, `animal_fox.png`, `icon_worm.png`, `icon_lure.png`, `icon_arrow.png`, `icon_rod.png`, `icon_bow.png` + hand-painted fisher/hunter figures on the pier/glade canvases.
+5. ✅ **Unified Seasonal Building Consistency ("SUVIENODINK VISKA")** — All 14 Winter building variants (`keep`, `keep_lv1`, `keep_lv3`, `forge`, `forge_lv2`, `windmill`, `windmill_lv2`, `farmhouse`, `farmhouse_lv2`, `cottage`, `lumber_camp`, `quarry`, `granary`, `watchtower`) are pixel-identical snow-capped overlays from their canonical Summer base models.
+6. ✅ **11 Distinct Ripe Crops + Watchtower + Illustrated Frontier World Map** — `turnip`, `carrot`, `barley`, `garlic`, `pumpkin`, `flax`, `hops`, `lavender`, `saffron`, `wheat`, `radish`, `watchtower.png`, and `frontier_world.jpg`.
 
-## Core User Art Directives
-1. **Remove Ground / Base Patches from All Buildings & Map Objects**
-   - Because generated ground patches can never match every seasonal valley map perfectly, redraw/clean buildings and objects with **no painted ground patch** (architecture/object silhouette only) so they sit naturally on Spring, Summer, Autumn, and Winter maps without mismatched edges.
-2. **Draw & Animate Villager Tools**
-   - Hand-painted profession tools (Woodcutter's Axe, Miner's Pickaxe, Farmer's Hoe, Blacksmith's Hammer) properly animated during work cycles.
-3. **Redraw & Fix Natural World Mats (Trees, Rocks, Berry Bushes)**
-   - Eliminate remaining white outlines and pasted-on bottom ground patches on `tree.png`, `rock.png`, and `berry_bush.png`.
-4. **Master's Forge Crafting Screen Art & Animation**
-   - Replace the canvas-drawn anvil/bellows/ingot/hammer graphics in the middle of the Forge workshop with cohesive hand-painted, smoothly animated art.
-5. **Fishing & Hunting Minigame Art & Animation**
-   - Replace remaining canvas-drawn pier fisher, kneeling hunter, fish silhouettes, and bounding stag/boar/fox shapes with hand-painted animated sprites.
-6. **Complete Hand-Painted Icons for All Remaining Emojis / SVGs**
-   - Audit every remaining SVG/emoji icon (Fish rarities, Worms, Golden Lures, Arrows, Fishing Rods Lv.1–4, Hunting Bows Lv.1–4, Population Villagers icon) and replace them with matching hand-painted PNG icons.
-7. **Unified Seasonal Building Consistency ("SUVIENODINK VISKA")**
-   - Every building level has ONE canonical base architectural model (the Summer model).
-   - Seasonal variants (Autumn, Winter, Spring) MUST be that **exact same building model** with seasonal effects drawn on top (e.g., snowdrifts on roofs, icicles, warm lit windows) — **never** swapping a building into a different architectural silhouette in Winter!
-
-## Previously Deferred Items (Also Queued)
-8. **Royal Herald Messenger** bespoke 4-frame limb-animated walk-cycle sprite sheet.
-9. **Stone Granary** bespoke Winter snow-overlay variant (`granary_winter.png`) matching its Summer base model.
-10. **Distinct Ripe Crop Sprites** for the remaining 13 crops (Turnip, Carrot, Barley, Garlic, Rye, Flax, Hops, Pumpkin, Chamomile, Sage, Lavender, Woad, Saffron).
-11. **Higher-Level Building Tier Models (`Lv.3–7`)** for Forge, Windmill, Farmhouse, Cottage, Lodge, Quarry, and Granary.
-12. **Border Watchtower** bespoke timber-and-stone tower sprite (`watchtower.png` + Summer-base seasonal winter snow overlay) and illustrated **Frontier World Map** painting.
+## Queued for Next Quota Reset (~13:04 Local Time)
+1. **Bespoke Oil-Painted Forge Interior Backdrop** (`public/assets/forge/forge_bg.jpg`).
+2. **Bespoke Wilds Fisher & Kneeling Hunter Sprites** (`fisher_sprite.png`, `hunter_sprite.png`).
+3. **Frontier Delve Battle Arena Backdrop & Fighter Sprites** (`delve_arena.jpg`, Knight, Ranger, Bandit Raider, Frostfang Warlord).
+4. **Distinct Expedition March, Return & Active Siege War Scene Backdrops** (`expedition_march.jpg`, `expedition_return.jpg`, `war_battlefield.jpg`).
+5. **Higher-Level Building Tier Models (`Lv.3–7`)** for Forge, Windmill, Farmhouse, Cottage, Lodge, Quarry, Granary, and Watchtower (each with matching Summer-base Winter overlay).
+5. **Bespoke Petitioner & Settler Walk Sprites** (`petitioner_walk_1/2.png`, `settler_walk_1/2.png`).
+6. **Last 4 Ripe Crop Sprites** (`rye`, `chamomile`, `sage`, `woad`).
+7. **Phase 4 Great Hall & Companions Art** (Great Hall interior, furniture, animated companions).

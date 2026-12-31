@@ -31,12 +31,13 @@ AgeGame/
 ├── DESIGN_BIBLE.md             # Core design laws & quality standards
 ├── ART_BACKLOG.md              # Art production & asset tracking
 ├── public/assets/
-│   ├── icons/                  # Hand-painted resource, recipe & UI icons
-│   ├── map/                    # Seasonal valley maps (spring/summer/autumn/winter)
+│   ├── forge/                  # Master's Forge props (anvil, bellows, hammer, quench barrel)
+│   ├── icons/                  # Hand-painted resource, recipe, tool & UI icons
+│   ├── map/                    # Seasonal valley maps & frontier world map
 │   ├── portraits/              # NPC portraits (blacksmith, cook, knight, merchant...)
-│   ├── sprites/                # Isometric buildings, plots, winter variants & villagers
-│   └── wilds/                  # Forest glade & river pier backdrops
-├── scripts/                    # Sharp-based sprite cleaning & seasonal map generators
+│   ├── sprites/                # Isometric buildings, watchtower, crop plots, winter variants & villagers
+│   └── wilds/                  # Forest glade, river pier, wildlife & fish sprites
+├── scripts/                    # Sharp-based sprite cleaning, backlog processing & seasonal map generators
 └── src/
     ├── engine/                 # Pure TS simulation, catalog, transport & BFS pathfinding
     │   ├── simulation.ts
