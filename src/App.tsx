@@ -159,6 +159,7 @@ export function App() {
   const [wildsOpen, setWildsOpen] = useState(false);
   const [delvesOpen, setDelvesOpen] = useState(false);
   const [worldOpen, setWorldOpen] = useState(false);
+  const [worldInitialView, setWorldInitialView] = useState<'map' | 'delves' | 'war' | 'reports'>('map');
   const [petitionOpen, setPetitionOpen] = useState(false);
   const [settlerOpen, setSettlerOpen] = useState(false);
   const [caravanOpen, setCaravanOpen] = useState(false);
@@ -426,6 +427,17 @@ export function App() {
     reader.readAsText(file);
   };
 
+  const anyModalOpen =
+    forgeOpen ||
+    courtOpen ||
+    wildsOpen ||
+    delvesOpen ||
+    worldOpen ||
+    petitionOpen ||
+    settlerOpen ||
+    caravanOpen ||
+    settingsOpen;
+
   return (
     <div className="game-shell">
       <IsometricEstate
@@ -439,6 +451,7 @@ export function App() {
         placingItem={placingItem}
         dayPhase={dayPhase}
         effects={effects}
+        paused={anyModalOpen}
         onSelectBuilding={(id) => {
           setMovingEntity(null);
           setInspectedStat(null);
@@ -468,6 +481,10 @@ export function App() {
         onOpenPetitioner={() => setPetitionOpen(true)}
         onOpenSettler={() => setSettlerOpen(true)}
         onOpenCaravan={() => setCaravanOpen(true)}
+        onOpenWar={() => {
+          setWorldInitialView('war');
+          setWorldOpen(true);
+        }}
       />
 
       <GameNotifications
@@ -542,12 +559,10 @@ export function App() {
                 onClick={() =>
                   setInspectedStat((cur) => (cur === 'population' ? null : 'population'))
                 }
-                title="Villagers (Assigned / Capacity) — build Cottages to grow"
+                title={`Total Villagers (${assignedTotal} working, ${Math.max(0, state.population - assignedTotal)} idle)`}
               >
                 <Users size={17} color="#e9c576" />
-                <span className="res-val">
-                  {assignedTotal}/{state.population}
-                </span>
+                <span className="res-val">{state.population}</span>
               </button>
 
               <button
@@ -1052,25 +1067,32 @@ export function App() {
               (state.expeditions ?? []).length > 0 ||
               (state.pendingRaids ?? []).some((r) => !r.resolved)) && (
               <div className="queue-strip">
-                {/* Incoming Bandit Raid Warning */}
+                {/* Incoming or Active Bandit War Warning */}
                 {(state.pendingRaids ?? [])
                   .filter((r) => !r.resolved)
                   .map((raid) => (
                     <button
                       key={raid.id}
                       className="queue-ready-btn raid"
-                      onClick={() => setWorldOpen(true)}
+                      onClick={() => {
+                        setWorldInitialView('war');
+                        setWorldOpen(true);
+                      }}
                     >
                       <img src="/assets/icons/ui_world.png" alt="" />
-                      <span>{raid.attackerName}</span>
-                      <span className="queue-ready-tag">{formatCountdown(raid.arrivesAt - now)}</span>
+                      <span>
+                        {raid.phase === 'fighting' ? `WAR: ${raid.attackerName}` : raid.attackerName}
+                      </span>
+                      <span className="queue-ready-tag">
+                        {raid.phase === 'fighting'
+                          ? formatCountdown((raid.battleEndsAt ?? now) - now)
+                          : formatCountdown(raid.arrivesAt - now)}
+                      </span>
                     </button>
                   ))}
 
                 {/* Ready or Active World Expeditions */}
                 {(state.expeditions ?? []).map((exp) => {
-                  const reg = EXPEDITION_REGIONS.find((r) => r.id === exp.regionId);
-                  if (!reg) return null;
                   const done = now >= exp.endsAt;
                   return (
                     <button
@@ -1079,7 +1101,7 @@ export function App() {
                       onClick={() => setWorldOpen(true)}
                     >
                       <img src="/assets/icons/ui_world.png" alt="" />
-                      <span>{reg.name}</span>
+                      <span>{exp.name || EXPEDITION_REGIONS.find((r) => r.id === exp.regionId)?.name || 'Expedition'}</span>
                       <span className="queue-ready-tag">
                         {done ? 'Claim' : formatCountdown(exp.endsAt - now)}
                       </span>
@@ -1153,19 +1175,44 @@ export function App() {
                       <div className="queue-bar">
                         <div className="queue-bar-fill" style={{ width: `${pct}%` }} />
                       </div>
-                      <button
-                        className="icon-btn"
-                        style={{ height: 26, fontSize: 11 }}
-                        onClick={() => setForgeOpen(true)}
-                        title="Open Master's Forge to craft Reinforced Beams and shave build time"
-                      >
-                        <img
-                          src="/assets/icons/ui_forge.png"
-                          alt=""
-                          style={{ width: 15, height: 15 }}
-                        />
-                        <span>Forge Beams</span>
-                      </button>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        {(state.storedBeams ?? 0) > 0 && (
+                          <button
+                            className="icon-btn ember"
+                            style={{ height: 26, fontSize: 11, flex: 1 }}
+                            onClick={() => {
+                              sfx.playAnvilStrike(1, true);
+                              dispatch({
+                                type: 'USE_STORED_BEAM',
+                                buildingId: entry.id,
+                                now: Date.now(),
+                              });
+                              notify({
+                                title: 'Applied Stockpiled Beam (-60s)',
+                                icon: '/assets/icons/bp_beams.png',
+                                tone: 'good',
+                              });
+                            }}
+                            title="Use 1 stockpiled Beam to shave 60s off this build"
+                          >
+                            <img src="/assets/icons/bp_beams.png" alt="" style={{ width: 14, height: 14 }} />
+                            <span>Use Beam ({state.storedBeams})</span>
+                          </button>
+                        )}
+                        <button
+                          className="icon-btn"
+                          style={{ height: 26, fontSize: 11, flex: 1 }}
+                          onClick={() => setForgeOpen(true)}
+                          title="Open Master's Forge to craft Reinforced Beams"
+                        >
+                          <img
+                            src="/assets/icons/ui_forge.png"
+                            alt=""
+                            style={{ width: 15, height: 15 }}
+                          />
+                          <span>Forge</span>
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -1482,6 +1529,16 @@ export function App() {
                             tone: 'good',
                             deltas: [{ resource: def.yieldResource, amount: gain }],
                           });
+                          // Auto-advance to the next ready harvest so players can chain-collect smoothly!
+                          const nextReadyHusb = readyHusbandryUnits.find(
+                            (u) => u.id !== selectedHusbandry.id,
+                          );
+                          if (nextReadyHusb) {
+                            setSelectedHusbandryId(nextReadyHusb.id);
+                          } else if (readyPlots[0]) {
+                            setSelectedHusbandryId(null);
+                            setSelectedPlotId(readyPlots[0].id);
+                          }
                         }}
                       >
                         <img
@@ -1697,6 +1754,14 @@ export function App() {
                           deltas,
                         });
                       }
+                      // Auto-advance to the next ready plot or husbandry pen!
+                      const nextReadyPlot = readyPlots.find((p) => p.id !== selectedPlot.id);
+                      if (nextReadyPlot) {
+                        setSelectedPlotId(nextReadyPlot.id);
+                      } else if (readyHusbandryUnits[0]) {
+                        setSelectedPlotId(null);
+                        setSelectedHusbandryId(readyHusbandryUnits[0].id);
+                      }
                     }}
                   >
                     <img
@@ -1719,6 +1784,20 @@ export function App() {
                         </button>
                       ))}
                     </div>
+                    {(() => {
+                      const tabCrops = Object.values(CROPS).filter(
+                        (c) => c.category === seedCategory,
+                      );
+                      const minGold = Math.min(...tabCrops.map((c) => c.seedCostGold));
+                      return state.resources.gold < minGold ? (
+                        <div className="seed-gold-warn">
+                          <img src="/assets/icons/res_gold.png" alt="Gold" />
+                          <span>
+                            Not enough Gold ({Math.floor(state.resources.gold)}g / {minGold}g needed)
+                          </span>
+                        </div>
+                      ) : null;
+                    })()}
                     <div className="seed-grid">
                       {Object.values(CROPS)
                         .filter((c) => c.category === seedCategory)
@@ -1729,11 +1808,17 @@ export function App() {
                             crop.preferredSeason,
                           );
                           const effSec = Math.round(crop.growSeconds / spd);
+                          const missingGold = state.resources.gold < crop.seedCostGold;
                           return (
                             <button
                               key={crop.id}
                               className="seed-btn"
-                              disabled={state.resources.gold < crop.seedCostGold}
+                              disabled={missingGold}
+                              title={
+                                missingGold
+                                  ? `Needs ${crop.seedCostGold} Gold (you have ${Math.floor(state.resources.gold)}g)`
+                                  : `Sow ${crop.name}`
+                              }
                               onClick={() => {
                                 sfx.playHarvest();
                                 dispatch({
@@ -1763,12 +1848,22 @@ export function App() {
                               >
                                 {effSec >= 60 ? `${Math.round(effSec / 60)}m` : `${effSec}s`}
                                 {' • '}
-                                <img
-                                  src="/assets/icons/res_gold.png"
-                                  alt="g"
-                                  style={{ width: 12, height: 12 }}
-                                />
-                                {crop.seedCostGold}
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 2,
+                                    color: missingGold ? '#a6261d' : '#634932',
+                                    fontWeight: missingGold ? 700 : 400,
+                                  }}
+                                >
+                                  <img
+                                    src="/assets/icons/res_gold.png"
+                                    alt="g"
+                                    style={{ width: 12, height: 12 }}
+                                  />
+                                  {crop.seedCostGold}
+                                </span>
                               </span>
                             </button>
                           );
@@ -1876,7 +1971,7 @@ export function App() {
 
             <button
               className={`dock-slot ${delvesOpen ? 'active' : ''}`}
-              title="Warband Heroes, Armory Gear & Frontier Delves"
+              title="Warband Heroes & Forged Armory"
               onClick={() => {
                 setBuildMenuOpen(false);
                 setForgeOpen(false);
@@ -1887,11 +1982,11 @@ export function App() {
                 setDelvesOpen((o) => !o);
               }}
             >
-              <img src="/assets/icons/ui_delves.png" alt="Delves" />
+              <img src="/assets/icons/ui_delves.png" alt="Warband" />
             </button>
             <button
               className={`dock-slot ${worldOpen ? 'active' : ''}`}
-              title="Frontier World Map, Timed Expeditions & Bandit Raids"
+              title="Frontier Map, Expeditions & Rare Delves"
               onClick={() => {
                 setBuildMenuOpen(false);
                 setForgeOpen(false);
@@ -1899,6 +1994,7 @@ export function App() {
                 setWildsOpen(false);
                 setDelvesOpen(false);
                 setInspectedStat(null);
+                setWorldInitialView('map');
                 setWorldOpen((o) => !o);
               }}
             >
@@ -1955,6 +2051,16 @@ export function App() {
                   title: `Brewing ${rec.name}`,
                   subtitle: `Ready in ${rec.craftSeconds}s`,
                   icon: '/assets/icons/res_food.png',
+                  tone: 'good',
+                });
+              }}
+              onClaimCraft={(jobId, recipeId) => {
+                dispatch({ type: 'CLAIM_CRAFT_ARTISANAL', jobId, now: Date.now() });
+                const rec = ARTISANAL_RECIPES[recipeId];
+                notify({
+                  title: `Collected ${rec.name}!`,
+                  subtitle: 'Stored in Tavern Pantry (trade at Caravan)',
+                  icon: '/assets/icons/ui_court.png',
                   tone: 'good',
                 });
               }}
@@ -2125,7 +2231,7 @@ export function App() {
             />
           )}
 
-          {/* Reworked Interactive Wilds: Rod/Bait Fishing & Bow-Draw Forest Hunt */}
+          {/* Reworked Interactive Wilds: Rod/Bait Fishing & Bow-Draw Forest Hunt (Supplies via Caravan only) */}
           {wildsOpen && (
             <WildsActivity
               state={state}
@@ -2140,18 +2246,6 @@ export function App() {
                   tone: 'epic',
                 });
               }}
-              onBuyBait={(kind, amount) => {
-                dispatch({ type: 'BUY_BAIT', kind, amount });
-                notify({
-                  title: kind === 'worm' ? 'Worms Purchased' : 'Golden Lures Purchased',
-                  icon: '/assets/icons/ui_wilds.png',
-                  tone: 'good',
-                  deltas: [
-                    { icon: '/assets/icons/ui_wilds.png', amount, label: kind === 'worm' ? 'Worms' : 'Lures' },
-                    { resource: 'gold', amount: -(kind === 'worm' ? 6 : 32) * amount },
-                  ],
-                });
-              }}
               onConsumeBait={(kind) => dispatch({ type: 'CONSUME_BAIT', kind })}
               onUpgradeBow={() => {
                 const nextLv = (state.huntingGear?.bowLevel ?? 1) + 1;
@@ -2161,19 +2255,6 @@ export function App() {
                   subtitle: `Now Level ${nextLv} — faster draw & bonus crits`,
                   icon: '/assets/icons/ui_wilds.png',
                   tone: 'epic',
-                });
-              }}
-              onBuyArrows={(amount) => {
-                dispatch({ type: 'BUY_ARROWS', amount });
-                notify({
-                  title: 'Hunting Arrows Purchased',
-                  icon: '/assets/icons/ui_wilds.png',
-                  tone: 'good',
-                  deltas: [
-                    { icon: '/assets/icons/ui_wilds.png', amount, label: 'Arrows' },
-                    { resource: 'gold', amount: -8 * amount },
-                    { resource: 'wood', amount: -2 * amount },
-                  ],
                 });
               }}
               onConsumeArrow={() => dispatch({ type: 'CONSUME_ARROW' })}
@@ -2210,16 +2291,16 @@ export function App() {
                   title: isBeam
                     ? targetBuildingId
                       ? 'Beams Delivered!'
-                      : 'Beams Sold to Royal Mason'
+                      : 'Beams Stockpiled!'
                     : `Forged ${bp.name}!`,
                   subtitle: isBeam
                     ? targetBuildingId
                       ? 'Construction timer shaved!'
-                      : 'No active build — exchanged for Gold'
+                      : 'Saved in yard for your next build'
                     : score >= 82
                       ? 'Masterwork Quality!'
                       : `Smithing Score ${score}%`,
-                  icon: isBeam && !targetBuildingId ? '/assets/icons/res_gold.png' : '/assets/icons/ui_forge.png',
+                  icon: isBeam ? '/assets/icons/bp_beams.png' : '/assets/icons/ui_forge.png',
                   tone: score >= 82 ? 'epic' : 'gold',
                 });
                 if (bp.category === 'beam' && targetBuildingId) {
@@ -2234,23 +2315,11 @@ export function App() {
                   }
                 }
               }}
-              onSellItem={(itemId) => {
-                const sold = state.inventory.find((i) => i.id === itemId);
-                dispatch({ type: 'SELL_FORGED_ITEM', itemId });
-                if (sold) {
-                  notify({
-                    title: `Sold ${sold.name}`,
-                    icon: '/assets/icons/res_gold.png',
-                    tone: 'gold',
-                    deltas: [{ resource: 'gold', amount: sold.sellGold }],
-                  });
-                }
-              }}
               onClose={() => setForgeOpen(false)}
             />
           )}
 
-          {/* Phase 3: Hero Roster, Forged Armory Equipment & Active Frontier Delves */}
+          {/* Phase 3: Warband Roster & Forged Armory */}
           {delvesOpen && (
             <DelvesModal
               state={state}
@@ -2267,6 +2336,27 @@ export function App() {
                   });
                 }
               }}
+              onRecruitCandidate={(candidateId) => {
+                const cand = (state.recruitPool ?? []).find((c) => c.id === candidateId);
+                dispatch({ type: 'RECRUIT_CANDIDATE', candidateId });
+                if (cand) {
+                  notify({
+                    title: `${cand.customName} Recruited!`,
+                    subtitle: `Joined your Warband at Lv.${cand.level}`,
+                    icon: '/assets/icons/ui_delves.png',
+                    tone: 'epic',
+                  });
+                }
+              }}
+              onHealHero={(heroId) => {
+                dispatch({ type: 'HEAL_HERO', heroId });
+                notify({
+                  title: 'Hero Healed!',
+                  subtitle: 'Restored to full vitality',
+                  icon: '/assets/icons/res_herbs.png',
+                  tone: 'good',
+                });
+              }}
               onEquipItem={(heroId, itemId) => {
                 dispatch({ type: 'EQUIP_ITEM', heroId, itemId });
                 showToast('Gear equipped!', '/assets/icons/ui_delves.png', 'good');
@@ -2275,14 +2365,55 @@ export function App() {
                 dispatch({ type: 'UNEQUIP_ITEM', heroId, slot });
                 showToast('Returned item to Armory Rack', '/assets/icons/ui_forge.png', 'gold');
               }}
-              onStartDelve={(delve) => {
-                dispatch({ type: 'START_DELVE', delveId: delve.id, now: Date.now() });
+              onClose={() => setDelvesOpen(false)}
+            />
+          )}
+
+          {/* Phase 3: Frontier Map, Expeditions, Rare Delves & On-Demand Active War */}
+          {worldOpen && (
+            <WorldMapModal
+              state={state}
+              now={now}
+              initialView={worldInitialView}
+              onStartExpedition={(offer, heroIds) => {
+                dispatch({
+                  type: 'START_EXPEDITION',
+                  regionId: offer.id,
+                  heroIds,
+                  now: Date.now(),
+                });
+                notify({
+                  title: `Dispatched: ${offer.name}`,
+                  subtitle: `Caravan departed (${Math.round(offer.durationSeconds / 60)}m)`,
+                  icon: '/assets/icons/ui_world.png',
+                  tone: 'gold',
+                  deltas: [{ resource: 'food', amount: -offer.foodCost }],
+                });
               }}
-              onCompleteDelve={(delve, victory) => {
+              onClaimExpedition={(job) => {
+                dispatch({ type: 'CLAIM_EXPEDITION', jobId: job.id, now: Date.now() });
+                const deltas: NotificationDelta[] = [];
+                for (const [k, v] of Object.entries(job.rewards)) {
+                  if (v) deltas.push({ resource: k as ResourceKey, amount: v });
+                }
+                notify({
+                  title: `${job.name} Spoils Claimed!`,
+                  subtitle: `Party earned +${job.xpReward} Hero XP`,
+                  icon: '/assets/icons/ui_world.png',
+                  tone: 'epic',
+                  deltas,
+                });
+              }}
+              onStartDelve={(delve, heroIds) => {
+                dispatch({ type: 'START_DELVE', delveId: delve.id, heroIds, now: Date.now() });
+              }}
+              onCompleteDelve={(delve, heroIds, victory, hpRemainingRatio) => {
                 dispatch({
                   type: 'COMPLETE_DELVE',
                   delveId: delve.id,
+                  heroIds,
                   victory,
+                  hpRemainingRatio,
                   now: Date.now(),
                 });
                 const deltas: NotificationDelta[] = [];
@@ -2294,58 +2425,33 @@ export function App() {
                 notify({
                   title: victory ? `${delve.name} Cleared!` : `${delve.name} Retreat`,
                   subtitle: victory
-                    ? `Heroes earned +${delve.xpReward} XP`
-                    : 'Heroes gained battle experience',
+                    ? `Raid squad earned +${delve.xpReward} XP`
+                    : 'Squad gained battle experience',
                   icon: '/assets/icons/ui_delves.png',
                   tone: victory ? 'epic' : 'warn',
                   deltas,
                 });
               }}
-              onClose={() => setDelvesOpen(false)}
-            />
-          )}
-
-          {/* Phase 3: Frontier World Map, Timed Expeditions & AI Bandit Raid Defense */}
-          {worldOpen && (
-            <WorldMapModal
-              state={state}
-              now={now}
-              onStartExpedition={(region, heroIds) => {
-                dispatch({
-                  type: 'START_EXPEDITION',
-                  regionId: region.id,
-                  heroIds,
-                  now: Date.now(),
-                });
+              onScoutRaid={(raidId) => {
+                dispatch({ type: 'SCOUT_RAID', raidId });
                 notify({
-                  title: `Expedition to ${region.name}`,
-                  subtitle: `Returns in ${Math.round(region.durationSeconds / 60)} minutes`,
+                  title: 'Enemy Warband Scouted!',
+                  subtitle: 'Exact Bandit Strength revealed',
                   icon: '/assets/icons/ui_world.png',
                   tone: 'gold',
-                  deltas: [{ resource: 'food', amount: -region.foodCost }],
+                  deltas: [
+                    { resource: 'gold', amount: -15 },
+                    { resource: 'food', amount: -5 },
+                  ],
                 });
               }}
-              onClaimExpedition={(jobId, region) => {
-                dispatch({ type: 'CLAIM_EXPEDITION', jobId, now: Date.now() });
-                const deltas: NotificationDelta[] = [];
-                for (const [k, v] of Object.entries(region.rewards)) {
-                  if (v) deltas.push({ resource: k as ResourceKey, amount: v });
-                }
+              onEngageRaid={(raidId, heroIds) => {
+                dispatch({ type: 'ENGAGE_RAID', raidId, heroIds, now: Date.now() });
                 notify({
-                  title: `${region.name} Spoils Claimed!`,
-                  subtitle: `Party earned +${region.xpReward} Hero XP`,
+                  title: 'Battle Joined at the Gates!',
+                  subtitle: 'Watch the war unfold in your city or War view',
                   icon: '/assets/icons/ui_world.png',
-                  tone: 'epic',
-                  deltas,
-                });
-              }}
-              onResolveRaid={(raidId) => {
-                dispatch({ type: 'RESOLVE_RAID', raidId, now: Date.now() });
-                notify({
-                  title: 'Garrison Met the Bandits!',
-                  subtitle: 'Check the Defense Report for battle spoils',
-                  icon: '/assets/icons/ui_world.png',
-                  tone: 'gold',
+                  tone: 'warn',
                 });
               }}
               onDismissRaidReport={() => dispatch({ type: 'DISMISS_RAID_REPORT' })}

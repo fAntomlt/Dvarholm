@@ -12,7 +12,7 @@ export interface ArticulatedVillager {
   rightLeg: Container;
   leftArm: Container;
   rightArm: Container;
-  toolGraphic: Graphics;
+  toolGraphic: Container;
   cloakGraphic: Graphics;
   profession: VillagerProfession;
 }
@@ -42,6 +42,7 @@ const PROFESSION_PALETTE: Record<
 export function createArticulatedVillager(
   profession: VillagerProfession,
   walkFrames: Texture[] = [],
+  toolTexture?: Texture,
 ): ArticulatedVillager {
   const pal = PROFESSION_PALETTE[profession];
   const root = new Container();
@@ -59,7 +60,7 @@ export function createArticulatedVillager(
   const leftArm = new Container();
   const rightArm = new Container();
   const cloakGraphic = new Graphics();
-  const toolGraphic = new Graphics();
+  const toolGraphic = new Container();
 
   let walkSprite: Sprite | null = null;
 
@@ -71,20 +72,19 @@ export function createArticulatedVillager(
     walkSprite.tint = PROFESSION_TINT[profession];
     bodyGroup.addChild(walkSprite);
 
-    // Animated profession tool held cleanly at hand when working!
-    toolGraphic.position.set(10, -22);
-    if (profession === 'woodcutter') {
-      toolGraphic.rect(-1, -12, 2.5, 18).fill({ color: 0x6e4726 });
-      toolGraphic.poly([1, -12, 7.5, -14, 7.5, -6, 1, -8]).fill({ color: 0xc2ccd6 });
-    } else if (profession === 'miner') {
-      toolGraphic.rect(-1, -12, 2.5, 18).fill({ color: 0x6e4726 });
-      toolGraphic.poly([-6, -10, 7, -10, 5, -13, -4, -13]).fill({ color: 0x9aa6b0 });
-    } else if (profession === 'farmer') {
-      toolGraphic.rect(-1, -13, 2.2, 19).fill({ color: 0x7d532d });
-      toolGraphic.rect(-1, -13, 6.5, 2.5).fill({ color: 0xa6b0b8 });
+    // Animated hand-painted profession tool held cleanly at hand when working!
+    toolGraphic.position.set(11, -24);
+    if (toolTexture) {
+      const tsp = new Sprite(toolTexture);
+      tsp.anchor.set(0.25, 0.85);
+      const tsc = 24 / Math.max(1, toolTexture.height);
+      tsp.scale.set(tsc);
+      toolGraphic.addChild(tsp);
     } else {
-      toolGraphic.rect(-1, -10, 2.5, 15).fill({ color: 0x6e4726 });
-      toolGraphic.roundRect(-4, -12, 8, 4.5, 1).fill({ color: 0x6f7a85 });
+      const fallback = new Graphics();
+      fallback.rect(-1, -12, 2.5, 18).fill({ color: 0x6e4726 });
+      fallback.poly([1, -12, 7.5, -14, 7.5, -6, 1, -8]).fill({ color: 0xc2ccd6 });
+      toolGraphic.addChild(fallback);
     }
     toolGraphic.visible = false;
     bodyGroup.addChild(toolGraphic);

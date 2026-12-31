@@ -58,6 +58,7 @@ interface IsometricEstateProps {
   placingItem: PlacingItem | null;
   dayPhase: 'dawn' | 'noon' | 'dusk' | 'night';
   effects: MapEffectEvent[];
+  paused?: boolean;
   onSelectBuilding: (id: string | null) => void;
   onSelectPlot: (id: string | null) => void;
   onSelectHusbandry: (id: string | null) => void;
@@ -67,6 +68,7 @@ interface IsometricEstateProps {
   onOpenPetitioner: () => void;
   onOpenSettler: () => void;
   onOpenCaravan: () => void;
+  onOpenWar: () => void;
 }
 
 const TILE_W = 136;
@@ -81,6 +83,40 @@ function gridToIso(gx: number, gy: number): { x: number; y: number } {
     x: (gx - gy) * (TILE_W / 2),
     y: (gx + gy) * (TILE_H / 2),
   };
+}
+
+/**
+ * Hard visual boundary repulsion: pushes any NPC world position smoothly outside
+ * every building's rendered isometric footprint (walls, steps, firewood stacks)
+ * so villagers & encounter NPCs NEVER clip onto steps or inside buildings!
+ */
+function pushOutsideBuildings(
+  wx: number,
+  wy: number,
+  buildings: BuildingInstance[],
+): { x: number; y: number } {
+  let x = wx;
+  let y = wy;
+  for (const b of buildings) {
+    const bIso = gridToIso(b.gridX, b.gridY);
+    const cx = bIso.x;
+    const cy = bIso.y + 6;
+    const rx = b.type === 'keep' ? TILE_W * 0.72 : TILE_W * 0.64;
+    const ry = b.type === 'keep' ? TILE_H * 0.82 : TILE_H * 0.72;
+    const dx = x - cx;
+    const dy = y - cy;
+    const norm = Math.hypot(dx / rx, dy / ry);
+    if (norm < 1) {
+      if (norm < 0.001) {
+        y = cy + ry + 2;
+      } else {
+        const push = (1.03 / norm);
+        x = cx + dx * push;
+        y = cy + dy * push;
+      }
+    }
+  }
+  return { x, y };
 }
 
 function isoToGrid(ix: number, iy: number): GridPoint {
@@ -122,6 +158,7 @@ interface SmartVillager {
   speed: number;
   taskPhase: 'to_work' | 'working' | 'to_dropoff' | 'idle';
   workTarget: GridPoint | null;
+  workTargetKind: 'building' | 'node' | 'plot' | 'husbandry' | null;
   stateTimer: number;
   facingDir: 1 | -1;
   phaseOffset: number;
@@ -145,25 +182,36 @@ interface FloatingPopup {
 
 function getBuildingTextureKey(b: BuildingInstance, season: Season): string {
   if (b.construction) return 'scaffolding';
-  if (season === 'winter') {
-    if (b.type === 'keep') return 'keep_winter';
-    if (b.type === 'forge') return 'forge_winter';
-    if (b.type === 'windmill') return 'windmill_winter';
-    if (b.type === 'farmhouse') return 'farmhouse_winter';
-    if (b.type === 'cottage') return 'cottage_winter';
-    if (b.type === 'lumber_camp') return 'lumber_camp_winter';
-    if (b.type === 'quarry') return 'quarry_winter';
-  }
+  let baseKey = BUILDINGS[b.type].spriteKey;
   if (b.type === 'keep') {
-    if (b.level <= 1) return 'keep_lv1';
-    if (b.level >= 3) return 'keep_lv3';
-    return 'keep';
+    baseKey = b.level <= 1 ? 'keep_lv1' : b.level >= 3 ? 'keep_lv3' : 'keep';
+  } else if (b.type === 'forge' && b.level >= 2) {
+    baseKey = 'forge_lv2';
+  } else if (b.type === 'windmill' && b.level >= 2) {
+    baseKey = 'windmill_lv2';
+  } else if (b.type === 'farmhouse' && b.level >= 2) {
+    baseKey = 'farmhouse_lv2';
   }
-  if (b.type === 'forge' && b.level >= 2) return 'forge_lv2';
-  if (b.type === 'windmill' && b.level >= 2) return 'windmill_lv2';
-  if (b.type === 'farmhouse' && b.level >= 2) return 'farmhouse_lv2';
-  return BUILDINGS[b.type].spriteKey;
+  return season === 'winter' ? `${baseKey}_winter` : baseKey;
 }
+
+const CROP_RIPE_SPRITE: Record<string, string> = {
+  radish: 'plot_ready_radish',
+  wheat: 'plot_ready_wheat',
+  turnip: 'plot_ready_turnip',
+  carrot: 'plot_ready_carrot',
+  barley: 'plot_ready_barley',
+  rye: 'plot_ready_barley',
+  garlic: 'plot_ready_garlic',
+  pumpkin: 'plot_ready_pumpkin',
+  flax: 'plot_ready_flax',
+  woad: 'plot_ready_flax',
+  hops: 'plot_ready_hops',
+  lavender: 'plot_ready_lavender',
+  sage: 'plot_ready_lavender',
+  saffron: 'plot_ready_saffron',
+  chamomile: 'plot_ready_flax',
+};
 
 function getCropPlotVisual(
   plot: CropPlot,
@@ -176,9 +224,8 @@ function getCropPlotVisual(
     return { texKey: 'plot_overgrown', scaleYMod: 1, blossomColor: null, sownStage: false };
   }
 
-  const ripeKey = plot.cropId === 'radish' ? 'plot_ready_radish' : 'plot_ready_wheat';
-  const blossomColor =
-    plot.cropId === 'chamomile' ? 0xfff8dc : plot.cropId === 'saffron' ? 0xe09f3e : null;
+  const ripeKey = CROP_RIPE_SPRITE[plot.cropId] ?? 'plot_ready_wheat';
+  const blossomColor = plot.cropId === 'chamomile' ? 0xfff8dc : null;
 
   if (plot.stage === 'ready') {
     return { texKey: ripeKey, scaleYMod: 1, blossomColor, sownStage: false };
@@ -203,6 +250,7 @@ export function IsometricEstate({
   placingItem,
   dayPhase,
   effects,
+  paused = false,
   onSelectBuilding,
   onSelectPlot,
   onSelectHusbandry,
@@ -212,6 +260,7 @@ export function IsometricEstate({
   onOpenPetitioner,
   onOpenSettler,
   onOpenCaravan,
+  onOpenWar,
 }: IsometricEstateProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [banner, setBanner] = useState<FloatingBanner | null>(null);
@@ -236,6 +285,7 @@ export function IsometricEstate({
     onOpenPetitioner,
     onOpenSettler,
     onOpenCaravan,
+    onOpenWar,
   });
   const processedFxIds = useRef<Set<number>>(new Set());
 
@@ -258,10 +308,14 @@ export function IsometricEstate({
     onOpenPetitioner,
     onOpenSettler,
     onOpenCaravan,
+    onOpenWar,
   };
 
   const sceneTriggerRef = useRef<(() => void) | null>(null);
   const effectTriggerRef = useRef<((fx: MapEffectEvent) => void) | null>(null);
+  const pauseTriggerRef = useRef<((isPaused: boolean) => void) | null>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -522,21 +576,34 @@ export function IsometricEstate({
             v.path = path;
             v.pathIdx = 1;
             v.workTarget = { x: home.gridX, y: home.gridY };
+            v.workTargetKind = 'building';
             return;
           }
         }
         v.taskPhase = 'to_work';
       }
 
-      const targets: { gridX: number; gridY: number }[] = [];
+      const targets: {
+        gridX: number;
+        gridY: number;
+        kind: 'building' | 'node' | 'plot' | 'husbandry';
+      }[] = [];
       if (v.rig.profession === 'woodcutter') {
-        targets.push(...nodes.filter((n) => n.kind === 'tree'));
+        targets.push(...nodes.filter((n) => n.kind === 'tree').map((n) => ({ ...n, kind: 'node' as const })));
       } else if (v.rig.profession === 'miner') {
-        targets.push(...nodes.filter((n) => n.kind === 'rock'));
+        targets.push(...nodes.filter((n) => n.kind === 'rock').map((n) => ({ ...n, kind: 'node' as const })));
       } else if (v.rig.profession === 'farmer') {
-        targets.push(...st.plots, ...husb, ...nodes.filter((n) => n.kind === 'berry_bush'));
+        targets.push(
+          ...st.plots.map((p) => ({ ...p, kind: 'plot' as const })),
+          ...husb.map((h) => ({ ...h, kind: 'husbandry' as const })),
+          ...nodes.filter((n) => n.kind === 'berry_bush').map((n) => ({ ...n, kind: 'node' as const })),
+        );
       } else {
-        targets.push(...st.buildings.filter((b) => b.type === 'forge' || b.type === 'keep'));
+        targets.push(
+          ...st.buildings
+            .filter((b) => b.type === 'forge' || b.type === 'keep')
+            .map((b) => ({ ...b, kind: 'building' as const })),
+        );
       }
 
       const shuffled = targets.sort(() => Math.random() - 0.5);
@@ -549,12 +616,14 @@ export function IsometricEstate({
             v.pathIdx = 1;
             v.taskPhase = 'to_work';
             v.workTarget = { x: t.gridX, y: t.gridY };
+            v.workTargetKind = t.kind;
             return;
           }
         }
       }
 
       v.taskPhase = 'idle';
+      v.workTargetKind = null;
       v.stateTimer = 2.0;
     }
 
@@ -624,11 +693,18 @@ export function IsometricEstate({
         textures.villager_walk_1 && textures.villager_walk_2
           ? [textures.villager_walk_1, textures.villager_walk_2]
           : [];
+      const profToolTex: Record<VillagerProfession, Texture | undefined> = {
+        woodcutter: textures.tool_axe,
+        miner: textures.tool_pickaxe,
+        farmer: textures.tool_hoe,
+        smith: textures.tool_hammer,
+      };
       for (const prof of ['woodcutter', 'miner', 'farmer', 'smith'] as VillagerProfession[]) {
         while (currentCounts[prof] < desiredCounts[prof]) {
-          const rig = createArticulatedVillager(prof, walkFrames);
+          const rig = createArticulatedVillager(prof, walkFrames, profToolTex[prof]);
           const spawn = spawns[villagers.length % spawns.length];
-          const iso = gridToIso(spawn.x, spawn.y);
+          const rawIso = gridToIso(spawn.x, spawn.y);
+          const iso = pushOutsideBuildings(rawIso.x, rawIso.y, st.buildings);
           rig.root.position.set(iso.x, iso.y);
           rig.root.zIndex = (spawn.x + spawn.y) * 10 + 3.5;
           entityLayer.addChild(rig.root);
@@ -642,6 +718,7 @@ export function IsometricEstate({
             speed: 0.62 + Math.random() * 0.22,
             taskPhase: 'to_work',
             workTarget: null,
+            workTargetKind: null,
             stateTimer: 0.3 + Math.random() * 1.0,
             facingDir: 1,
             phaseOffset: Math.random() * Math.PI * 2,
@@ -1150,12 +1227,25 @@ export function IsometricEstate({
         renderBuilding(b, season);
       }
 
-      // Render Physical Petitioner NPC walking slowly up to the Keep when active (Law 12!)
+      // Render Physical Petitioner NPC walking slowly up to the Keep courtyard (respects Keep boundary!)
       if (st.activePetitioner) {
         const keep = st.buildings.find((b) => b.type === 'keep');
-        const approach = keep ? getApproachTile(keep, blocked, bounds) : null;
-        const targetGx = approach?.x ?? (keep?.gridX ?? 12) + 1;
-        const targetGy = approach?.y ?? (keep?.gridY ?? 12) + 1;
+        const kx = keep?.gridX ?? 12;
+        const ky = keep?.gridY ?? 12;
+        const courtyardCandidates: GridPoint[] = [
+          { x: kx + 1, y: ky + 1 },
+          { x: kx, y: ky + 2 },
+          { x: kx + 2, y: ky },
+          { x: kx + 1, y: ky + 2 },
+          { x: kx + 2, y: ky + 1 },
+        ];
+        const standTile =
+          courtyardCandidates.find(
+            (pt) => isInsideUnlocked(pt.x, pt.y, bounds) && !blocked.has(`${pt.x},${pt.y}`),
+          ) ??
+          (keep ? getApproachTile(keep, blocked, bounds) : null) ?? { x: kx + 1, y: ky + 1 };
+        const targetGx = standTile.x;
+        const targetGy = standTile.y;
         const petId = st.activePetitioner.id;
         if (!petitionerWalk || petitionerWalk.id !== petId) {
           petitionerWalk = {
@@ -1173,7 +1263,11 @@ export function IsometricEstate({
           petitionerWalk.targetGx = targetGx;
           petitionerWalk.targetGy = targetGy;
         }
-        const iso = gridToIso(petitionerWalk.gx, petitionerWalk.gy);
+        const iso = pushOutsideBuildings(
+          gridToIso(petitionerWalk.gx, petitionerWalk.gy).x,
+          gridToIso(petitionerWalk.gx, petitionerWalk.gy).y,
+          st.buildings,
+        );
         const pc = new Container();
         pc.position.set(iso.x, iso.y);
         pc.zIndex = (petitionerWalk.gx + petitionerWalk.gy) * 10 + 4.5;
@@ -1213,11 +1307,23 @@ export function IsometricEstate({
         petitionerWalk = null;
       }
 
-      // Render Physical Wandering Settler Family walking up the road to join Dvarholm!
+      // Render Physical Wandering Settler Family walking up the road (respects Keep & building boundaries!)
       if (st.activeSettler) {
         const keep = st.buildings.find((b) => b.type === 'keep');
-        const targetGx = (keep?.gridX ?? 12) - 1;
-        const targetGy = (keep?.gridY ?? 12) + 2;
+        const kx = keep?.gridX ?? 12;
+        const ky = keep?.gridY ?? 12;
+        const settlerCandidates: GridPoint[] = [
+          { x: kx - 1, y: ky + 2 },
+          { x: kx - 2, y: ky + 1 },
+          { x: kx, y: ky + 2 },
+          { x: kx + 2, y: ky + 2 },
+        ];
+        const settlerStand =
+          settlerCandidates.find(
+            (pt) => isInsideUnlocked(pt.x, pt.y, bounds) && !blocked.has(`${pt.x},${pt.y}`),
+          ) ?? { x: kx - 1, y: ky + 2 };
+        const targetGx = settlerStand.x;
+        const targetGy = settlerStand.y;
         if (!settlerWalk || settlerWalk.id !== st.activeSettler.id) {
           settlerWalk = {
             id: st.activeSettler.id,
@@ -1231,7 +1337,11 @@ export function IsometricEstate({
           settlerWalk.targetGx = targetGx;
           settlerWalk.targetGy = targetGy;
         }
-        const iso = gridToIso(settlerWalk.gx, settlerWalk.gy);
+        const iso = pushOutsideBuildings(
+          gridToIso(settlerWalk.gx, settlerWalk.gy).x,
+          gridToIso(settlerWalk.gx, settlerWalk.gy).y,
+          st.buildings,
+        );
         const scCont = new Container();
         scCont.position.set(iso.x, iso.y);
         scCont.zIndex = (settlerWalk.gx + settlerWalk.gy) * 10 + 4.4;
@@ -1301,6 +1411,43 @@ export function IsometricEstate({
           callbacksRef.current.onOpenCaravan();
         });
         entityLayer.addChild(cc);
+      }
+
+      // Render Physical Active Bandit Warband outside the Keep Gates during an Approaching or Live Battle!
+      const activeWar = (st.pendingRaids ?? []).find((r) => !r.resolved);
+      if (activeWar) {
+        const keep = st.buildings.find((b) => b.type === 'keep');
+        const wx = (keep?.gridX ?? 12) + 3;
+        const wy = (keep?.gridY ?? 12) + 3;
+        const iso = gridToIso(wx, wy);
+        const wc = new Container();
+        wc.position.set(iso.x, iso.y);
+        wc.zIndex = (wx + wy) * 10 + 4.8;
+        wc.hitArea = new Polygon([0, -72, 42, -20, 36, 18, 0, 24, -36, 18, -42, -20]);
+        if (textures.villager_walk_1) {
+          for (const [ox, oy, tint] of [
+            [-14, 0, 0xd96658],
+            [14, 4, 0xc94f42],
+            [0, -8, 0x8f2c24],
+          ] as [number, number, number][]) {
+            const rsp = new Sprite(textures.villager_walk_1);
+            rsp.anchor.set(0.5, 0.96);
+            const sc = 52 / Math.max(1, textures.villager_walk_1.height);
+            rsp.scale.set(-sc, sc);
+            rsp.position.set(ox, oy);
+            rsp.tint = tint;
+            wc.addChild(rsp);
+          }
+        }
+        wc.addChild(createCalloutPin(0xe05a4d, undefined, -82, 0.6, 'scroll'));
+        wc.eventMode = movingRef.current || placingItemRef.current ? 'none' : 'static';
+        wc.cursor = 'pointer';
+        wc.on('pointertap', (e) => {
+          e.stopPropagation();
+          if (dragMoved) return;
+          callbacksRef.current.onOpenWar();
+        });
+        entityLayer.addChild(wc);
       }
 
       // Keep villagers on valid walkable ground & re-route immediately if a relocated structure blocks their cached path!
@@ -1446,12 +1593,24 @@ export function IsometricEstate({
         await app.init({
           resizeTo: host,
           antialias: false,
+          preserveDrawingBuffer: true,
           powerPreference: 'high-performance',
           backgroundColor: 0x1d2b1b,
           resolution: Math.min(window.devicePixelRatio || 1, 1.5),
           autoDensity: true,
         });
         initialized = true;
+        pauseTriggerRef.current = (isPaused: boolean) => {
+          if (destroyed) return;
+          if (isPaused) {
+            app.ticker.stop();
+          } else {
+            app.ticker.start();
+          }
+        };
+        if (pausedRef.current) {
+          app.ticker.stop();
+        }
 
         if (destroyed) {
           app.destroy(true, { children: true });
@@ -1470,15 +1629,20 @@ export function IsometricEstate({
           keep_lv1: '/assets/sprites/keep_lv1.png',
           keep_lv3: '/assets/sprites/keep_lv3.png',
           keep_winter: '/assets/sprites/keep_winter.png',
+          keep_lv1_winter: '/assets/sprites/keep_lv1_winter.png',
+          keep_lv3_winter: '/assets/sprites/keep_lv3_winter.png',
           forge: '/assets/sprites/forge.png',
           forge_lv2: '/assets/sprites/forge_lv2.png',
           forge_winter: '/assets/sprites/forge_winter.png',
+          forge_lv2_winter: '/assets/sprites/forge_lv2_winter.png',
           windmill: '/assets/sprites/windmill.png',
           windmill_lv2: '/assets/sprites/windmill_lv2.png',
           windmill_winter: '/assets/sprites/windmill_winter.png',
+          windmill_lv2_winter: '/assets/sprites/windmill_lv2_winter.png',
           farmhouse: '/assets/sprites/farmhouse.png',
           farmhouse_lv2: '/assets/sprites/farmhouse_lv2.png',
           farmhouse_winter: '/assets/sprites/farmhouse_winter.png',
+          farmhouse_lv2_winter: '/assets/sprites/farmhouse_lv2_winter.png',
           cottage: '/assets/sprites/cottage.png',
           cottage_winter: '/assets/sprites/cottage_winter.png',
           lumber_camp: '/assets/sprites/lumber_camp.png',
@@ -1486,6 +1650,9 @@ export function IsometricEstate({
           quarry: '/assets/sprites/quarry.png',
           quarry_winter: '/assets/sprites/quarry_winter.png',
           granary: '/assets/sprites/granary.png',
+          granary_winter: '/assets/sprites/granary_winter.png',
+          watchtower: '/assets/sprites/watchtower.png',
+          watchtower_winter: '/assets/sprites/watchtower_winter.png',
           coop: '/assets/sprites/coop.png',
           apiary: '/assets/sprites/apiary.png',
           pasture: '/assets/sprites/pasture.png',
@@ -1503,6 +1670,19 @@ export function IsometricEstate({
           plot_overgrown: '/assets/sprites/plot_overgrown.png',
           plot_ready_wheat: '/assets/sprites/plot_ready_wheat.png',
           plot_ready_radish: '/assets/sprites/plot_ready_radish.png',
+          plot_ready_turnip: '/assets/sprites/plot_ready_turnip.png',
+          plot_ready_carrot: '/assets/sprites/plot_ready_carrot.png',
+          plot_ready_barley: '/assets/sprites/plot_ready_barley.png',
+          plot_ready_garlic: '/assets/sprites/plot_ready_garlic.png',
+          plot_ready_pumpkin: '/assets/sprites/plot_ready_pumpkin.png',
+          plot_ready_flax: '/assets/sprites/plot_ready_flax.png',
+          plot_ready_hops: '/assets/sprites/plot_ready_hops.png',
+          plot_ready_lavender: '/assets/sprites/plot_ready_lavender.png',
+          plot_ready_saffron: '/assets/sprites/plot_ready_saffron.png',
+          tool_axe: '/assets/icons/tool_axe.png',
+          tool_pickaxe: '/assets/icons/tool_pickaxe.png',
+          tool_hoe: '/assets/icons/tool_hoe.png',
+          tool_hammer: '/assets/icons/tool_hammer.png',
           icon_food: '/assets/icons/res_food.png',
           icon_gold: '/assets/icons/res_gold.png',
           icon_herbs: '/assets/icons/res_herbs.png',
@@ -1730,7 +1910,8 @@ export function IsometricEstate({
               const step = Math.min(dist, 0.72 * dt);
               petitionerWalk.gx += (dx / dist) * step;
               petitionerWalk.gy += (dy / dist) * step;
-              const iso = gridToIso(petitionerWalk.gx, petitionerWalk.gy);
+              const rawIso = gridToIso(petitionerWalk.gx, petitionerWalk.gy);
+              const iso = pushOutsideBuildings(rawIso.x, rawIso.y, st.buildings);
               petitionerWalk.container.position.set(iso.x, iso.y);
               petitionerWalk.container.zIndex = (petitionerWalk.gx + petitionerWalk.gy) * 10 + 4.5;
               if (psp && textures.villager_walk_1 && textures.villager_walk_2) {
@@ -1757,7 +1938,8 @@ export function IsometricEstate({
               const step = Math.min(dist, 0.68 * dt);
               settlerWalk.gx += (dx / dist) * step;
               settlerWalk.gy += (dy / dist) * step;
-              const iso = gridToIso(settlerWalk.gx, settlerWalk.gy);
+              const rawIso = gridToIso(settlerWalk.gx, settlerWalk.gy);
+              const iso = pushOutsideBuildings(rawIso.x, rawIso.y, st.buildings);
               settlerWalk.container.position.set(iso.x, iso.y);
               settlerWalk.container.zIndex = (settlerWalk.gx + settlerWalk.gy) * 10 + 4.4;
               if (ssp && textures.villager_walk_1 && textures.villager_walk_2) {
@@ -1892,15 +2074,22 @@ export function IsometricEstate({
               v.workFxTimer += dt;
               updateVillagerAnimation(v.rig, 'work', elapsedTotal + v.phaseOffset, v.facingDir, season);
 
-              // Step right up close to the tree trunk / rock face / berry bush while working!
+              // Respect object boundaries: stay cleanly outside building/pen walls; step gently closer only to small nodes/crops!
               if (v.workTarget) {
                 const baseIso = gridToIso(v.gx, v.gy);
                 const tgtIso = gridToIso(v.workTarget.x, v.workTarget.y);
-                const closeX = baseIso.x + (tgtIso.x - baseIso.x) * 0.58;
-                const closeY = baseIso.y + (tgtIso.y - baseIso.y) * 0.58 + 6;
+                const leanFactor =
+                  v.workTargetKind === 'building'
+                    ? -0.2
+                    : v.workTargetKind === 'husbandry'
+                      ? -0.06
+                      : 0.28;
+                const rawX = baseIso.x + (tgtIso.x - baseIso.x) * leanFactor;
+                const rawY = baseIso.y + (tgtIso.y - baseIso.y) * leanFactor + 4;
+                const safePos = pushOutsideBuildings(rawX, rawY, st.buildings);
                 v.rig.root.position.set(
-                  v.rig.root.position.x + (closeX - v.rig.root.position.x) * Math.min(1, dt * 8),
-                  v.rig.root.position.y + (closeY - v.rig.root.position.y) * Math.min(1, dt * 8),
+                  v.rig.root.position.x + (safePos.x - v.rig.root.position.x) * Math.min(1, dt * 8),
+                  v.rig.root.position.y + (safePos.y - v.rig.root.position.y) * Math.min(1, dt * 8),
                 );
               }
 
@@ -1980,7 +2169,8 @@ export function IsometricEstate({
               v.gy += (dy / dist) * step;
             }
 
-            const isoPos = gridToIso(v.gx, v.gy);
+            const rawIsoPos = gridToIso(v.gx, v.gy);
+            const isoPos = pushOutsideBuildings(rawIsoPos.x, rawIsoPos.y, st.buildings);
             const isoTarget = gridToIso(target.x, target.y);
             if (Math.abs(isoTarget.x - isoPos.x) > 0.5) {
               v.facingDir = isoTarget.x >= isoPos.x ? 1 : -1;
@@ -2000,6 +2190,7 @@ export function IsometricEstate({
       destroyed = true;
       sceneTriggerRef.current = null;
       effectTriggerRef.current = null;
+      pauseTriggerRef.current = null;
       cleanupListeners?.();
       if (initialized) {
         app.destroy(true, { children: true });
@@ -2022,6 +2213,8 @@ export function IsometricEstate({
     state.activePetitioner?.id ?? '',
     state.activeSettler?.id ?? '',
     state.activeCaravan?.id ?? '',
+    (state.pendingRaids ?? []).find((r) => !r.resolved)?.id ?? '',
+    (state.pendingRaids ?? []).find((r) => !r.resolved)?.phase ?? '',
     state.buildings
       .map(
         (b) =>
@@ -2048,6 +2241,10 @@ export function IsometricEstate({
       })
       .join('|'),
   ].join('~');
+
+  useEffect(() => {
+    pauseTriggerRef.current?.(paused);
+  }, [paused]);
 
   useEffect(() => {
     sceneTriggerRef.current?.();
