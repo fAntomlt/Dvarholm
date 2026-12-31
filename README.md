@@ -18,6 +18,7 @@
 - 🏗️ **Real-Time Construction & Upgrades** — buildings, orchards, and livestock pens feature visible scaffolding timers and evolve across multiple visual tiers (*Lv.1 → Lv.2 → Lv.3*).
 - ⚔️ **Active "While You Wait" Loops** — **Master's Forge**, **Royal Court & Tavern**, **Caravan Trading**, **Petitions**, **Wilds** (hunting & fishing), **Frontier Delves**, **Settler Arrivals**, and **World Map Expeditions** feed directly back into passive realm timers.
 - 🛡️ **Heroes, Frontier Delves & Raid Defense** — recruit heroes, equip forged gear (rough → mythic quality), level up with XP, embark on timed World Map expeditions, and defend your estate against AI bandit raids.
+- 🏹 **Army & Garrison** — train six soldier classes (footmen, pikemen, archers, crossbowmen, cavalry, siege) across five tiers, heal the wounded, and march them into battle.
 - 👥 **Settler Families** — welcome arriving families (with feasts or housing) to grow your realm's population toward your housing cap.
 - 🔊 **Procedural Audio (SFX)** — lightweight Web Audio feedback for harvesting, building, upgrading, and UI interactions.
 - 🧪 **Command-Based Engine & Unit Tests** — pure TypeScript simulation behind a serializable `WorldTransport` layer, tested with **Vitest**.
@@ -31,15 +32,19 @@ AgeGame/
 ├── DESIGN_BIBLE.md             # Core design laws & quality standards
 ├── ART_BACKLOG.md              # Art production & asset tracking
 ├── public/assets/
-│   ├── forge/                  # Master's Forge props (anvil, bellows, hammer, quench barrel)
+│   ├── combat/                 # Delve fighters, raiders & bosses
+│   ├── forge/                  # Master's Forge backdrop & props (anvil, bellows, hammer, quench barrel)
+│   ├── hall/                   # Great Hall decor & wonders (cathedral, observatory)
 │   ├── icons/                  # Hand-painted resource, recipe, tool & UI icons
 │   ├── map/                    # Seasonal valley maps & frontier world map
 │   ├── portraits/              # NPC portraits (blacksmith, cook, knight, merchant...)
 │   ├── sprites/                # Isometric buildings, watchtower, crop plots, winter variants & villagers
-│   └── wilds/                  # Forest glade, river pier, wildlife & fish sprites
+│   ├── wilds/                  # Forest glade, river pier, hunters, wildlife & fish sprites
+│   └── world/                  # World map biomes, expedition & battlefield scenes
 ├── scripts/                    # Sharp-based sprite cleaning, backlog processing & seasonal map generators
 └── src/
     ├── engine/                 # Pure TS simulation, catalog, transport & BFS pathfinding
+    │   ├── army.ts
     │   ├── simulation.ts
     │   ├── simulation.test.ts
     │   ├── pathfinding.ts
@@ -48,7 +53,7 @@ AgeGame/
     │   ├── transport.ts
     │   └── types.ts
     ├── audio/sfx.ts            # Procedural sound effects
-    └── components/             # PixiJS IsometricEstate, BuildMenu, Delves, WorldMap, Settler, Forge, Court, Wilds...
+    └── components/             # PixiJS IsometricEstate, BuildMenu, Army, Delves, WorldMap, Settler, Forge, Court, Wilds...
 ```
 
 ---
