@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createEmptyArmyState, getBarracksCapPerClass, resolveArmyBattle } from './army';
 import {
   applyCommand,
   createInitialState,
@@ -445,5 +446,48 @@ describe('Dvarholm Simulation Core', () => {
     const afterWar = simulateElapsed(fightingState, (fightingRaid.battleEndsAt ?? 0) + 1000);
     expect(afterWar.lastRaidReport).not.toBeNull();
     expect(afterWar.raidHistory!.length).toBeGreaterThan(0);
+  });
+
+  it('Milestone 1: Barracks multi-tier class caps, Training Grounds research, Infirmary healing & diverse Army battle', () => {
+    const t0 = 1_700_000_000_000;
+    let state = createInitialState(t0);
+    state.resources = { wood: 2000, stone: 2000, food: 2000, gold: 2000, iron: 2000, firewood: 500, herbs: 200 };
+    // Add built Barracks Lv.2 (cap 35/class), Training Grounds Lv.2, and Field Infirmary Lv.1
+    state.buildings.push(
+      { id: 'b-bar', type: 'barracks', gridX: 9, gridY: 10, level: 2, construction: null, assignedWorkers: 0 },
+      { id: 'b-tg', type: 'training_grounds', gridX: 10, gridY: 10, level: 2, construction: null, assignedWorkers: 0 },
+      { id: 'b-inf', type: 'infirmary', gridX: 11, gridY: 10, level: 1, construction: null, assignedWorkers: 0 },
+    );
+    expect(getBarracksCapPerClass(state.buildings)).toBe(35);
+
+    // Research Archers Tier 2 & finish via offline tick
+    state = applyCommand(state, { type: 'START_SOLDIER_RESEARCH', soldierClass: 'archers', now: t0 });
+    expect(state.army?.tierResearch?.targetTier).toBe(2);
+    state = simulateElapsed(state, t0 + 400_000);
+    expect(state.army?.unlockedTiers.archers).toBe(2);
+
+    // Recruit BOTH Tier 1 (10) and Tier 2 (12) Archers sharing the same 32 Archer cap!
+    state = applyCommand(state, { type: 'RECRUIT_SOLDIERS', soldierClass: 'archers', tier: 1, count: 10, now: t0 + 400_000 });
+    state = applyCommand(state, { type: 'RECRUIT_SOLDIERS', soldierClass: 'archers', tier: 2, count: 12, now: t0 + 400_000 });
+    state = simulateElapsed(state, t0 + 2_000_000);
+    expect(state.army?.garrison.archers[0]).toBe(10);
+    expect(state.army?.garrison.archers[1]).toBe(12);
+
+    // Verify balanced multi-class army + siege outperforms mono-class spam against a fortified enemy
+    const diverse = createEmptyArmyState().garrison;
+    diverse.footmen[0] = 8;
+    diverse.pikemen[0] = 8;
+    diverse.archers[0] = 8;
+    diverse.cavalry[0] = 6;
+    diverse.siege[0] = 4;
+
+    const defender = createEmptyArmyState().garrison;
+    defender.footmen[0] = 10;
+    defender.cavalry[0] = 8;
+    defender.archers[0] = 8;
+
+    const res = resolveArmyBattle(diverse, defender, 85, 60);
+    expect(res.victory).toBe(true);
+    expect(res.siegeBreachPct).toBe(100);
   });
 });

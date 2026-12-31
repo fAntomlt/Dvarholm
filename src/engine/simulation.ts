@@ -1,4 +1,14 @@
 import {
+  createEmptyArmyState,
+  getArmyUpkeepPerHour,
+  getBarracksCapPerClass,
+  getClassUsedSpots,
+  getInfirmaryHealRatePerHour,
+  getInfirmaryLevel,
+  getTotalWoundedSoldiers,
+  getTrainingGroundsLevel,
+} from './army';
+import {
   ARTISANAL_RECIPES,
   BUILDINGS,
   CROPS,
@@ -8,6 +18,8 @@ import {
   HERO_DEFS,
   HUSBANDRY,
   SETTLER_FAMILIES,
+  SOLDIER_CLASSES,
+  SOLDIER_CLASS_ORDER,
   getUpgradeCost,
   getUpgradeDurationMs,
 } from './catalog';
@@ -763,7 +775,13 @@ export function getPassiveRatesBreakdown(
     });
   }
 
-  const upkeepPerHour = resource === 'food' ? getFoodUpkeepPerHour(state.population) : 0;
+  const armyUpkeep = state.army ? getArmyUpkeepPerHour(state.army) : { food: 0, gold: 0 };
+  const upkeepPerHour =
+    resource === 'food'
+      ? getFoodUpkeepPerHour(state.population) + armyUpkeep.food
+      : resource === 'gold'
+        ? armyUpkeep.gold
+        : 0;
 
   return {
     resource,
@@ -915,8 +933,83 @@ export function simulateElapsed(state: RealmState, now: number): RealmState {
     }
   }
 
-  // 4b. Passive Villager Food Upkeep (0.35 Food/hr per villager)
-  const foodDrain = getFoodUpkeepPerHour(state.population) * elapsedHours;
+  // 4a. Army Queue Completion, Tier Research, Field Infirmary Passive Healing & Upkeep
+  const curArmy = state.army ?? createEmptyArmyState();
+  const nextGarrison = {
+    footmen: [...curArmy.garrison.footmen] as [number, number, number, number, number],
+    pikemen: [...curArmy.garrison.pikemen] as [number, number, number, number, number],
+    archers: [...curArmy.garrison.archers] as [number, number, number, number, number],
+    crossbowmen: [...curArmy.garrison.crossbowmen] as [number, number, number, number, number],
+    cavalry: [...curArmy.garrison.cavalry] as [number, number, number, number, number],
+    siege: [...curArmy.garrison.siege] as [number, number, number, number, number],
+  };
+  const nextWounded = {
+    footmen: [...curArmy.wounded.footmen] as [number, number, number, number, number],
+    pikemen: [...curArmy.wounded.pikemen] as [number, number, number, number, number],
+    archers: [...curArmy.wounded.archers] as [number, number, number, number, number],
+    crossbowmen: [...curArmy.wounded.crossbowmen] as [number, number, number, number, number],
+    cavalry: [...curArmy.wounded.cavalry] as [number, number, number, number, number],
+    siege: [...curArmy.wounded.siege] as [number, number, number, number, number],
+  };
+  const remainingRecruitQueue = [];
+  for (const job of curArmy.recruitQueue) {
+    if (now >= job.endsAt) {
+      const tIdx = Math.max(0, Math.min(4, job.tier - 1));
+      nextGarrison[job.soldierClass][tIdx] += job.count;
+    } else {
+      remainingRecruitQueue.push(job);
+    }
+  }
+  const nextUnlockedTiers = { ...curArmy.unlockedTiers };
+  let nextResearch = curArmy.tierResearch;
+  if (nextResearch && now >= nextResearch.endsAt) {
+    nextUnlockedTiers[nextResearch.soldierClass] = Math.min(5, nextResearch.targetTier);
+    nextResearch = null;
+  }
+
+  // Field Infirmary passive healing of wounded survivors
+  const healRateHr = getInfirmaryHealRatePerHour(nextBuildings);
+  let healAcc = (curArmy.infirmaryHealProgress ?? 0) + healRateHr * elapsedHours;
+  let toHeal = Math.floor(healAcc);
+  if (toHeal > 0) {
+    healAcc -= toHeal;
+    outerHeal: for (const cls of SOLDIER_CLASS_ORDER) {
+      for (let t = 4; t >= 0; t--) {
+        if (nextWounded[cls][t] > 0) {
+          const moved = Math.min(toHeal, nextWounded[cls][t]);
+          nextWounded[cls][t] -= moved;
+          nextGarrison[cls][t] += moved;
+          toHeal -= moved;
+          if (toHeal <= 0) break outerHeal;
+        }
+      }
+    }
+  }
+
+  // Gentle army morale drift toward Training Grounds baseline (55 + lv * 8)
+  const tgLv = getTrainingGroundsLevel(nextBuildings);
+  const targetArmyMorale = Math.min(100, 55 + tgLv * 8);
+  const nextArmyMorale =
+    curArmy.morale > targetArmyMorale
+      ? Math.max(targetArmyMorale, curArmy.morale - 2.5 * elapsedHours)
+      : Math.min(targetArmyMorale, curArmy.morale + 3.0 * elapsedHours);
+
+  const nextArmy = {
+    ...curArmy,
+    garrison: nextGarrison,
+    wounded: nextWounded,
+    unlockedTiers: nextUnlockedTiers,
+    recruitQueue: remainingRecruitQueue,
+    tierResearch: nextResearch,
+    morale: nextArmyMorale,
+    infirmaryHealProgress: Math.min(1, healAcc),
+  };
+
+  // 4b. Passive Villager & Army Food/Gold Upkeep
+  const armyUpkeep = getArmyUpkeepPerHour(nextArmy);
+  const foodDrain = (getFoodUpkeepPerHour(state.population) + armyUpkeep.food) * elapsedHours;
+  const goldDrain = armyUpkeep.gold * elapsedHours;
+  nextResources.gold = Math.max(0, nextResources.gold - goldDrain);
   const foodAfterDrain = nextResources.food - foodDrain;
   const ranOutOfFood = foodAfterDrain <= 0 && foodDrain > 0;
   nextResources.food = Math.max(0, foodAfterDrain);
@@ -1166,6 +1259,7 @@ export function simulateElapsed(state: RealmState, now: number): RealmState {
     morale: nextMorale,
     sickVillagers: nextSick,
     buildings: nextBuildings,
+    army: nextArmy,
     plots: nextPlots,
     husbandry: nextHusbandry,
     artisanal: nextArtisanal,
@@ -1639,10 +1733,15 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
         const requestedTarget = command.targetBuildingId
           ? state.buildings.find(
               (b) => b.id === command.targetBuildingId && b.construction !== null,
+            ) ??
+            (state.husbandry ?? []).find(
+              (u) => u.id === command.targetBuildingId && Boolean(u.construction),
             )
           : undefined;
         const targetId =
-          requestedTarget?.id ?? state.buildings.find((b) => b.construction !== null)?.id;
+          requestedTarget?.id ??
+          state.buildings.find((b) => b.construction !== null)?.id ??
+          (state.husbandry ?? []).find((u) => Boolean(u.construction))?.id;
         let nextState: RealmState = {
           ...state,
           resources: nextResources,
@@ -2187,7 +2286,9 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
     case 'USE_STORED_BEAM': {
       const beams = state.storedBeams ?? 0;
       if (beams <= 0) return state;
-      const target = state.buildings.find((b) => b.id === command.buildingId && b.construction !== null);
+      const target =
+        state.buildings.find((b) => b.id === command.buildingId && b.construction !== null) ??
+        (state.husbandry ?? []).find((u) => u.id === command.buildingId && Boolean(u.construction));
       if (!target) return state;
       const spentState: RealmState = { ...state, storedBeams: beams - 1 };
       return applyCommand(spentState, {
@@ -2474,6 +2575,165 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
 
     case 'DISMISS_RAID_REPORT':
       return { ...state, lastRaidReport: null };
+
+
+    // =========================================================
+    // MILESTONE 1: ARMY, BARRACKS, TRAINING GROUNDS & INFIRMARY
+    // =========================================================
+    case 'RECRUIT_SOLDIERS': {
+      const def = SOLDIER_CLASSES[command.soldierClass];
+      if (!def) return state;
+      const count = Math.max(1, Math.min(25, Math.floor(command.count)));
+      const army = state.army ?? createEmptyArmyState();
+      const maxUnlocked = army.unlockedTiers[command.soldierClass] ?? 1;
+      if (command.tier < 1 || command.tier > maxUnlocked) return state;
+
+      const cap = getBarracksCapPerClass(state.buildings);
+      const used = getClassUsedSpots(army, command.soldierClass);
+      if (cap <= 0 || used + count > cap) return state;
+
+      const tierSpec = def.tiers[command.tier - 1];
+      const totalCost: Partial<ResourceBag> = {};
+      for (const [k, v] of Object.entries(tierSpec.recruitCost)) {
+        if (v !== undefined) totalCost[k as ResourceKey] = v * count;
+      }
+      if (!canAfford(state.resources, totalCost)) return state;
+
+      const job = {
+        id: `rec-${command.now}-${Math.floor(Math.random() * 9999)}`,
+        soldierClass: command.soldierClass,
+        tier: command.tier,
+        count,
+        startedAt: command.now,
+        endsAt: command.now + tierSpec.recruitSeconds * count * 1000,
+      };
+      return {
+        ...state,
+        resources: deductCost(state.resources, totalCost),
+        army: {
+          ...army,
+          recruitQueue: [...army.recruitQueue, job],
+        },
+      };
+    }
+
+    case 'START_SOLDIER_RESEARCH': {
+      const def = SOLDIER_CLASSES[command.soldierClass];
+      if (!def) return state;
+      const army = state.army ?? createEmptyArmyState();
+      if (army.tierResearch) return state;
+      const curTier = army.unlockedTiers[command.soldierClass] ?? 1;
+      if (curTier >= 5) return state;
+      const targetTier = curTier + 1;
+      const tgLv = getTrainingGroundsLevel(state.buildings);
+      if (tgLv < targetTier) return state; // Training Grounds Lv.2 unlocks Tier 2, Lv.5 unlocks Tier 5!
+
+      const cost = def.researchCosts[targetTier - 2];
+      const durSec = def.researchSeconds[targetTier - 2];
+      if (!cost || !canAfford(state.resources, cost)) return state;
+
+      return {
+        ...state,
+        resources: deductCost(state.resources, cost),
+        army: {
+          ...army,
+          tierResearch: {
+            soldierClass: command.soldierClass,
+            targetTier,
+            startedAt: command.now,
+            endsAt: command.now + durSec * 1000,
+          },
+        },
+      };
+    }
+
+    case 'HOLD_ARMY_ATTRACTION': {
+      const tgLv = getTrainingGroundsLevel(state.buildings);
+      const army = state.army ?? createEmptyArmyState();
+      if (tgLv <= 0) return state;
+      if (command.now - army.lastAttractionAt < 15 * 60_000) return state;
+      const cost: Partial<ResourceBag> = { food: 25, gold: 20 };
+      if (!canAfford(state.resources, cost)) return state;
+      return {
+        ...state,
+        resources: deductCost(state.resources, cost),
+        army: {
+          ...army,
+          morale: Math.min(100, army.morale + 18),
+          lastAttractionAt: command.now,
+        },
+      };
+    }
+
+    case 'TREAT_WOUNDED_SOLDIERS': {
+      const infLv = getInfirmaryLevel(state.buildings);
+      const army = state.army ?? createEmptyArmyState();
+      if (infLv <= 0 || getTotalWoundedSoldiers(army) <= 0) return state;
+
+      const hasSalve = (state.artisanal?.salve ?? 0) > 0;
+      if (!hasSalve && state.resources.herbs < 10) return state;
+
+      let toHeal = 8 + infLv * 4;
+      const nextGarrison = {
+        footmen: [...army.garrison.footmen] as [number, number, number, number, number],
+        pikemen: [...army.garrison.pikemen] as [number, number, number, number, number],
+        archers: [...army.garrison.archers] as [number, number, number, number, number],
+        crossbowmen: [...army.garrison.crossbowmen] as [number, number, number, number, number],
+        cavalry: [...army.garrison.cavalry] as [number, number, number, number, number],
+        siege: [...army.garrison.siege] as [number, number, number, number, number],
+      };
+      const nextWounded = {
+        footmen: [...army.wounded.footmen] as [number, number, number, number, number],
+        pikemen: [...army.wounded.pikemen] as [number, number, number, number, number],
+        archers: [...army.wounded.archers] as [number, number, number, number, number],
+        crossbowmen: [...army.wounded.crossbowmen] as [number, number, number, number, number],
+        cavalry: [...army.wounded.cavalry] as [number, number, number, number, number],
+        siege: [...army.wounded.siege] as [number, number, number, number, number],
+      };
+
+      outer: for (const cls of SOLDIER_CLASS_ORDER) {
+        for (let t = 4; t >= 0; t--) {
+          if (nextWounded[cls][t] > 0) {
+            const moved = Math.min(toHeal, nextWounded[cls][t]);
+            nextWounded[cls][t] -= moved;
+            nextGarrison[cls][t] += moved;
+            toHeal -= moved;
+            if (toHeal <= 0) break outer;
+          }
+        }
+      }
+
+      return {
+        ...state,
+        resources: hasSalve
+          ? state.resources
+          : { ...state.resources, herbs: state.resources.herbs - 10 },
+        artisanal: hasSalve
+          ? { ...state.artisanal, salve: (state.artisanal?.salve ?? 1) - 1 }
+          : state.artisanal,
+        army: {
+          ...army,
+          garrison: nextGarrison,
+          wounded: nextWounded,
+        },
+      };
+    }
+
+    case 'GRANT_TEST_RESOURCES': {
+      const amt = Math.max(0, Math.floor(command.amount));
+      return {
+        ...state,
+        resources: {
+          wood: state.resources.wood + amt,
+          stone: state.resources.stone + amt,
+          food: state.resources.food + amt,
+          gold: state.resources.gold + amt,
+          iron: state.resources.iron + amt,
+          firewood: state.resources.firewood + amt,
+          herbs: state.resources.herbs + amt,
+        },
+      };
+    }
 
     default:
       return state;

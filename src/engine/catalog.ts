@@ -1,10 +1,18 @@
-import type { ArtisanalKey, BuildingTier, BuildingType, HeroRole, ResourceBag, Season } from './types';
+import type {
+  ArtisanalKey,
+  BuildingTier,
+  BuildingType,
+  HeroRole,
+  ResourceBag,
+  Season,
+  SoldierClass,
+} from './types';
 
 export interface BuildingDef {
   type: BuildingType;
   name: string;
   subtitle: string;
-  buildCategory: 'settlement' | 'farming' | 'workshop';
+  buildCategory: 'settlement' | 'farming' | 'workshop' | 'military';
   buildable: boolean;
   maxCount: number;
   housingBonus?: number;
@@ -190,7 +198,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     type: 'watchtower',
     name: 'Border Watchtower',
     subtitle: 'Fortifies Defense (+24 Power/Lv) against Bandit Raids',
-    buildCategory: 'settlement',
+    buildCategory: 'military',
     buildable: true,
     maxCount: 3,
     spriteKey: 'watchtower',
@@ -201,6 +209,57 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     adjacencyTag: 'defense',
     adjacencyBonusDesc: '+20% garrison watch bonus near Great Keep or Forge',
     boostedBy: ['keep', 'forge'],
+    adjacencyBonusPct: 20,
+  },
+  barracks: {
+    type: 'barracks',
+    name: 'Royal Barracks',
+    subtitle: 'Houses Soldiers (+25 cap/class at Lv.1, +10/Lv across all 5 tiers)',
+    buildCategory: 'military',
+    buildable: true,
+    maxCount: 2,
+    spriteKey: 'keep_lv1',
+    maxLevel: 5,
+    baseUpgradeCost: { wood: 165, stone: 135, iron: 35, gold: 110 },
+    baseUpgradeSeconds: 240,
+    productionPerHour: {},
+    adjacencyTag: 'military',
+    adjacencyBonusDesc: '+15% troop readiness near Training Grounds or Forge',
+    boostedBy: ['training_grounds', 'forge'],
+    adjacencyBonusPct: 15,
+  },
+  training_grounds: {
+    type: 'training_grounds',
+    name: 'Training Grounds',
+    subtitle: 'Unlocks Soldier Tiers 1–5 & hosts Morale Drills/Attractions',
+    buildCategory: 'military',
+    buildable: true,
+    maxCount: 1,
+    spriteKey: 'forge',
+    maxLevel: 5,
+    baseUpgradeCost: { wood: 190, stone: 140, iron: 50, gold: 135 },
+    baseUpgradeSeconds: 300,
+    productionPerHour: {},
+    adjacencyTag: 'training',
+    adjacencyBonusDesc: '+15% drill morale near Barracks or Great Keep',
+    boostedBy: ['barracks', 'keep'],
+    adjacencyBonusPct: 15,
+  },
+  infirmary: {
+    type: 'infirmary',
+    name: 'Field Infirmary',
+    subtitle: 'Passively heals wounded soldiers (+6 +4/Lv per hr) & herbal care',
+    buildCategory: 'military',
+    buildable: true,
+    maxCount: 1,
+    spriteKey: 'farmhouse',
+    maxLevel: 5,
+    baseUpgradeCost: { wood: 150, stone: 110, herbs: 24, gold: 115 },
+    baseUpgradeSeconds: 240,
+    productionPerHour: {},
+    adjacencyTag: 'medical',
+    adjacencyBonusDesc: '+20% healing pace near Farmhouse or Barracks',
+    boostedBy: ['farmhouse', 'barracks'],
     adjacencyBonusPct: 20,
   },
 };
@@ -751,11 +810,11 @@ export const DELVE_DEFS: DelveDef[] = [
   {
     id: 'pine_den',
     name: 'Whispering Pine Den',
-    subtitle: 'Bandit Scouts & Timber Wolves',
+    subtitle: 'Ferocious Forest Pack Alpha',
     recommendedPower: 35,
     foodCost: 22,
     cooldownSeconds: 1080, // 18m hero rest
-    enemyName: 'Pinewood Raiders',
+    enemyName: 'Dire Timber Alpha',
     enemyHp: 380,
     enemyAtk: 18,
     rewards: { wood: 22, iron: 7, gold: 18 },
@@ -765,11 +824,11 @@ export const DELVE_DEFS: DelveDef[] = [
   {
     id: 'sunken_mine',
     name: 'Sunken Iron Mine',
-    subtitle: 'Tunnel Brigands & Ore Golem',
+    subtitle: 'Ancient Ore-Veined Guardian',
     recommendedPower: 80,
     foodCost: 34,
     cooldownSeconds: 1680, // 28m hero rest
-    enemyName: 'Ironclad Brigands',
+    enemyName: 'Runed Stone Golem',
     enemyHp: 720,
     enemyAtk: 30,
     rewards: { iron: 16, stone: 28, gold: 40 },
@@ -779,7 +838,7 @@ export const DELVE_DEFS: DelveDef[] = [
   {
     id: 'frostfang_ruins',
     name: 'Frostfang Ruins',
-    subtitle: 'Rime Raiders & Warlord',
+    subtitle: 'Rime-Armored Chieftain',
     recommendedPower: 135,
     foodCost: 50,
     cooldownSeconds: 2400, // 40m hero rest
@@ -879,3 +938,182 @@ export function getUpgradeDurationMs(type: BuildingType, currentLevel: number): 
   const scale = Math.pow(2.1, currentLevel - 1);
   return Math.round(def.baseUpgradeSeconds * scale) * 1000;
 }
+
+// =========================================================
+// MILESTONE 1: 6-CLASS × 5-TIER MEDIEVAL ARMY & BARRACKS CATALOG
+// =========================================================
+
+export interface SoldierTierSpec {
+  tier: number; // 1..5
+  name: string;
+  attack: number;
+  defense: number;
+  siegePower: number;
+  recruitCost: Partial<ResourceBag>;
+  recruitSeconds: number;
+  foodUpkeepPerHr: number;
+  goldUpkeepPerHr: number;
+}
+
+export interface SoldierClassDef {
+  id: SoldierClass;
+  name: string;
+  roleTag: string;
+  counters: SoldierClass[];
+  counteredBy: SoldierClass[];
+  icon: string;
+  accent: string;
+  researchCosts: Partial<ResourceBag>[]; // indices 0..3 = unlocking Tiers 2, 3, 4, 5
+  researchSeconds: number[];
+  tiers: [SoldierTierSpec, SoldierTierSpec, SoldierTierSpec, SoldierTierSpec, SoldierTierSpec];
+}
+
+export const SOLDIER_CLASS_ORDER: SoldierClass[] = [
+  'footmen',
+  'pikemen',
+  'archers',
+  'crossbowmen',
+  'cavalry',
+  'siege',
+];
+
+export const SOLDIER_CLASSES: Record<SoldierClass, SoldierClassDef> = {
+  footmen: {
+    id: 'footmen',
+    name: 'Footmen',
+    roleTag: 'Frontline Shieldwall',
+    counters: ['pikemen'],
+    counteredBy: ['crossbowmen', 'archers'],
+    icon: '/assets/icons/bp_shortsword.png',
+    accent: '#7aa8d4',
+    researchCosts: [
+      { gold: 140, iron: 40, wood: 60 },
+      { gold: 280, iron: 85, wood: 90 },
+      { gold: 520, iron: 160, stone: 80 },
+      { gold: 920, iron: 290, stone: 140 },
+    ],
+    researchSeconds: [300, 600, 1200, 2400],
+    tiers: [
+      { tier: 1, name: 'Levy Footman', attack: 8, defense: 12, siegePower: 2, recruitCost: { food: 12, wood: 6, gold: 8 }, recruitSeconds: 35, foodUpkeepPerHr: 0.12, goldUpkeepPerHr: 0.08 },
+      { tier: 2, name: 'Shielded Swordsman', attack: 13, defense: 19, siegePower: 3, recruitCost: { food: 18, iron: 5, gold: 15 }, recruitSeconds: 55, foodUpkeepPerHr: 0.16, goldUpkeepPerHr: 0.14 },
+      { tier: 3, name: 'Mail Man-at-Arms', attack: 20, defense: 29, siegePower: 5, recruitCost: { food: 26, iron: 11, gold: 26 }, recruitSeconds: 85, foodUpkeepPerHr: 0.22, goldUpkeepPerHr: 0.22 },
+      { tier: 4, name: 'Plate Vanguard', attack: 31, defense: 44, siegePower: 7, recruitCost: { food: 38, iron: 20, gold: 44 }, recruitSeconds: 130, foodUpkeepPerHr: 0.28, goldUpkeepPerHr: 0.34 },
+      { tier: 5, name: 'Royal Housecarl', attack: 46, defense: 66, siegePower: 10, recruitCost: { food: 54, iron: 34, gold: 72 }, recruitSeconds: 190, foodUpkeepPerHr: 0.36, goldUpkeepPerHr: 0.5 },
+    ],
+  },
+  pikemen: {
+    id: 'pikemen',
+    name: 'Pikemen',
+    roleTag: 'Anti-Cavalry Wall',
+    counters: ['cavalry'],
+    counteredBy: ['footmen', 'archers'],
+    icon: '/assets/icons/bp_shield.png',
+    accent: '#6db59c',
+    researchCosts: [
+      { gold: 135, wood: 85, iron: 35 },
+      { gold: 265, wood: 140, iron: 75 },
+      { gold: 490, wood: 210, iron: 145 },
+      { gold: 880, wood: 320, iron: 260 },
+    ],
+    researchSeconds: [300, 600, 1200, 2400],
+    tiers: [
+      { tier: 1, name: 'Militia Spearman', attack: 9, defense: 10, siegePower: 1, recruitCost: { food: 11, wood: 10, gold: 7 }, recruitSeconds: 32, foodUpkeepPerHr: 0.11, goldUpkeepPerHr: 0.07 },
+      { tier: 2, name: 'Ashwood Pikeman', attack: 14, defense: 16, siegePower: 2, recruitCost: { food: 16, wood: 14, iron: 4, gold: 13 }, recruitSeconds: 50, foodUpkeepPerHr: 0.15, goldUpkeepPerHr: 0.12 },
+      { tier: 3, name: 'Iron Halberdier', attack: 22, defense: 25, siegePower: 3, recruitCost: { food: 24, wood: 18, iron: 10, gold: 24 }, recruitSeconds: 80, foodUpkeepPerHr: 0.2, goldUpkeepPerHr: 0.2 },
+      { tier: 4, name: 'Bastion Glaivier', attack: 34, defense: 38, siegePower: 5, recruitCost: { food: 35, wood: 24, iron: 18, gold: 40 }, recruitSeconds: 120, foodUpkeepPerHr: 0.26, goldUpkeepPerHr: 0.3 },
+      { tier: 5, name: 'Crown Polearm Guard', attack: 50, defense: 56, siegePower: 7, recruitCost: { food: 50, wood: 34, iron: 30, gold: 66 }, recruitSeconds: 180, foodUpkeepPerHr: 0.34, goldUpkeepPerHr: 0.45 },
+    ],
+  },
+  archers: {
+    id: 'archers',
+    name: 'Archers',
+    roleTag: 'Ranged Volley',
+    counters: ['footmen', 'pikemen'],
+    counteredBy: ['cavalry'],
+    icon: '/assets/icons/bp_warbow.png',
+    accent: '#78b87a',
+    researchCosts: [
+      { gold: 145, wood: 110, iron: 25 },
+      { gold: 290, wood: 190, iron: 55 },
+      { gold: 540, wood: 290, iron: 110 },
+      { gold: 950, wood: 440, iron: 190 },
+    ],
+    researchSeconds: [300, 600, 1200, 2400],
+    tiers: [
+      { tier: 1, name: 'Hunting Bowman', attack: 11, defense: 6, siegePower: 1, recruitCost: { food: 11, wood: 12, gold: 9 }, recruitSeconds: 35, foodUpkeepPerHr: 0.11, goldUpkeepPerHr: 0.09 },
+      { tier: 2, name: 'Yew Longbowman', attack: 17, defense: 10, siegePower: 2, recruitCost: { food: 16, wood: 18, iron: 3, gold: 16 }, recruitSeconds: 55, foodUpkeepPerHr: 0.15, goldUpkeepPerHr: 0.15 },
+      { tier: 3, name: 'Ranger Marksman', attack: 26, defense: 15, siegePower: 3, recruitCost: { food: 24, wood: 26, iron: 7, gold: 28 }, recruitSeconds: 85, foodUpkeepPerHr: 0.2, goldUpkeepPerHr: 0.24 },
+      { tier: 4, name: 'Bodkin Sharpshooter', attack: 39, defense: 22, siegePower: 4, recruitCost: { food: 35, wood: 36, iron: 13, gold: 46 }, recruitSeconds: 125, foodUpkeepPerHr: 0.26, goldUpkeepPerHr: 0.35 },
+      { tier: 5, name: 'Royal Falcon Archer', attack: 58, defense: 32, siegePower: 6, recruitCost: { food: 48, wood: 50, iron: 22, gold: 74 }, recruitSeconds: 185, foodUpkeepPerHr: 0.34, goldUpkeepPerHr: 0.5 },
+    ],
+  },
+  crossbowmen: {
+    id: 'crossbowmen',
+    name: 'Crossbowmen',
+    roleTag: 'Armor-Piercing Bolts',
+    counters: ['footmen', 'siege'],
+    counteredBy: ['cavalry'],
+    icon: '/assets/icons/icon_arrow.png',
+    accent: '#c9a66b',
+    researchCosts: [
+      { gold: 160, wood: 90, iron: 50 },
+      { gold: 320, wood: 150, iron: 95 },
+      { gold: 580, wood: 220, iron: 175 },
+      { gold: 1020, wood: 340, iron: 310 },
+    ],
+    researchSeconds: [330, 660, 1320, 2500],
+    tiers: [
+      { tier: 1, name: 'Light Crossbowman', attack: 13, defense: 8, siegePower: 2, recruitCost: { food: 12, wood: 10, iron: 5, gold: 11 }, recruitSeconds: 40, foodUpkeepPerHr: 0.12, goldUpkeepPerHr: 0.11 },
+      { tier: 2, name: 'Pavise Crossbowman', attack: 20, defense: 14, siegePower: 3, recruitCost: { food: 18, wood: 15, iron: 9, gold: 19 }, recruitSeconds: 60, foodUpkeepPerHr: 0.16, goldUpkeepPerHr: 0.18 },
+      { tier: 3, name: 'Steel Arbalest', attack: 30, defense: 21, siegePower: 4, recruitCost: { food: 26, wood: 20, iron: 15, gold: 32 }, recruitSeconds: 92, foodUpkeepPerHr: 0.22, goldUpkeepPerHr: 0.28 },
+      { tier: 4, name: 'Windlass Marksman', attack: 44, defense: 30, siegePower: 6, recruitCost: { food: 38, wood: 28, iron: 24, gold: 52 }, recruitSeconds: 135, foodUpkeepPerHr: 0.28, goldUpkeepPerHr: 0.4 },
+      { tier: 5, name: 'Imperial Siege Arbalest', attack: 65, defense: 44, siegePower: 9, recruitCost: { food: 54, wood: 40, iron: 38, gold: 82 }, recruitSeconds: 200, foodUpkeepPerHr: 0.36, goldUpkeepPerHr: 0.56 },
+    ],
+  },
+  cavalry: {
+    id: 'cavalry',
+    name: 'Cavalry',
+    roleTag: 'Flanking Shock Charge',
+    counters: ['archers', 'crossbowmen', 'siege'],
+    counteredBy: ['pikemen'],
+    icon: '/assets/icons/bp_axe.png',
+    accent: '#d47c64',
+    researchCosts: [
+      { gold: 180, food: 120, iron: 55 },
+      { gold: 360, food: 220, iron: 110 },
+      { gold: 660, food: 360, iron: 200 },
+      { gold: 1150, food: 540, iron: 350 },
+    ],
+    researchSeconds: [360, 720, 1440, 2700],
+    tiers: [
+      { tier: 1, name: 'Mounted Scout', attack: 14, defense: 11, siegePower: 2, recruitCost: { food: 22, wood: 8, gold: 16 }, recruitSeconds: 50, foodUpkeepPerHr: 0.22, goldUpkeepPerHr: 0.16 },
+      { tier: 2, name: 'Light Lancer', attack: 22, defense: 18, siegePower: 3, recruitCost: { food: 32, iron: 8, gold: 28 }, recruitSeconds: 75, foodUpkeepPerHr: 0.28, goldUpkeepPerHr: 0.26 },
+      { tier: 3, name: 'Armored Outrider', attack: 34, defense: 28, siegePower: 5, recruitCost: { food: 46, iron: 16, gold: 46 }, recruitSeconds: 110, foodUpkeepPerHr: 0.36, goldUpkeepPerHr: 0.38 },
+      { tier: 4, name: 'Heavy Knight', attack: 51, defense: 42, siegePower: 7, recruitCost: { food: 64, iron: 28, gold: 74 }, recruitSeconds: 160, foodUpkeepPerHr: 0.46, goldUpkeepPerHr: 0.54 },
+      { tier: 5, name: 'Royal Cataphract', attack: 75, defense: 62, siegePower: 10, recruitCost: { food: 88, iron: 46, gold: 112 }, recruitSeconds: 230, foodUpkeepPerHr: 0.6, goldUpkeepPerHr: 0.76 },
+    ],
+  },
+  siege: {
+    id: 'siege',
+    name: 'Siege Engineers',
+    roleTag: 'Wall & Fortification Breakers',
+    counters: ['footmen'],
+    counteredBy: ['cavalry', 'crossbowmen'],
+    icon: '/assets/icons/bp_beams.png',
+    accent: '#b68cd4',
+    researchCosts: [
+      { gold: 200, wood: 160, stone: 110, iron: 60 },
+      { gold: 400, wood: 260, stone: 190, iron: 120 },
+      { gold: 720, wood: 400, stone: 310, iron: 220 },
+      { gold: 1280, wood: 600, stone: 480, iron: 380 },
+    ],
+    researchSeconds: [420, 840, 1680, 3000],
+    tiers: [
+      { tier: 1, name: 'Battering Ram Crew', attack: 10, defense: 14, siegePower: 22, recruitCost: { wood: 34, stone: 12, iron: 6, gold: 22 }, recruitSeconds: 70, foodUpkeepPerHr: 0.2, goldUpkeepPerHr: 0.22 },
+      { tier: 2, name: 'Siege Onager', attack: 16, defense: 20, siegePower: 36, recruitCost: { wood: 52, stone: 22, iron: 12, gold: 38 }, recruitSeconds: 105, foodUpkeepPerHr: 0.26, goldUpkeepPerHr: 0.34 },
+      { tier: 3, name: 'Iron Mangonel', attack: 24, defense: 30, siegePower: 56, recruitCost: { wood: 74, stone: 36, iron: 22, gold: 62 }, recruitSeconds: 150, foodUpkeepPerHr: 0.34, goldUpkeepPerHr: 0.48 },
+      { tier: 4, name: 'Counterweight Trebuchet', attack: 36, defense: 42, siegePower: 84, recruitCost: { wood: 105, stone: 54, iron: 36, gold: 98 }, recruitSeconds: 210, foodUpkeepPerHr: 0.42, goldUpkeepPerHr: 0.68 },
+      { tier: 5, name: 'Royal Bombard Battery', attack: 54, defense: 58, siegePower: 126, recruitCost: { wood: 145, stone: 80, iron: 58, gold: 148 }, recruitSeconds: 280, foodUpkeepPerHr: 0.54, goldUpkeepPerHr: 0.94 },
+    ],
+  },
+};

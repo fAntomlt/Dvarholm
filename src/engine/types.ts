@@ -20,7 +20,10 @@ export type BuildingType =
   | 'lumber_camp'
   | 'quarry'
   | 'granary'
-  | 'watchtower';
+  | 'watchtower'
+  | 'barracks'
+  | 'training_grounds'
+  | 'infirmary';
 
 export type BuildingTier = 'timber' | 'stone' | 'gilded';
 
@@ -233,6 +236,43 @@ export interface RaidLogEntry {
   resolvedAt: number;
 }
 
+export type SoldierClass =
+  | 'footmen'
+  | 'pikemen'
+  | 'archers'
+  | 'crossbowmen'
+  | 'cavalry'
+  | 'siege';
+
+export type TierCounts = [number, number, number, number, number]; // Tiers 1..5
+
+export interface SoldierRecruitJob {
+  id: string;
+  soldierClass: SoldierClass;
+  tier: number; // 1..5
+  count: number;
+  startedAt: number;
+  endsAt: number;
+}
+
+export interface SoldierResearchJob {
+  soldierClass: SoldierClass;
+  targetTier: number; // 2..5
+  startedAt: number;
+  endsAt: number;
+}
+
+export interface ArmyState {
+  garrison: Record<SoldierClass, TierCounts>;
+  wounded: Record<SoldierClass, TierCounts>;
+  unlockedTiers: Record<SoldierClass, number>; // 1..5 per class
+  recruitQueue: SoldierRecruitJob[];
+  tierResearch: SoldierResearchJob | null;
+  morale: number; // 0..100
+  lastAttractionAt: number;
+  infirmaryHealProgress: number; // fractional healed soldier accumulator
+}
+
 export interface RealmState {
   version: number;
   realmName: string;
@@ -278,6 +318,8 @@ export interface RealmState {
   raidHistory?: RaidLogEntry[];
   stewardReturnBuffUntil: number | null;
   lastOfflineSummary: OfflineSummary | null;
+  // Phase 4 Milestone 1: Army, Barracks, Training Grounds & Field Infirmary
+  army?: ArmyState;
 }
 
 export interface OfflineSummary {
@@ -374,4 +416,9 @@ export type GameCommand =
   | { type: 'SCOUT_RAID'; raidId: string }
   | { type: 'ENGAGE_RAID'; raidId: string; heroIds?: string[]; now: number }
   | { type: 'RESOLVE_RAID'; raidId: string; now: number }
-  | { type: 'DISMISS_RAID_REPORT' };
+  | { type: 'DISMISS_RAID_REPORT' }
+  | { type: 'RECRUIT_SOLDIERS'; soldierClass: SoldierClass; tier: number; count: number; now: number }
+  | { type: 'START_SOLDIER_RESEARCH'; soldierClass: SoldierClass; now: number }
+  | { type: 'HOLD_ARMY_ATTRACTION'; now: number }
+  | { type: 'TREAT_WOUNDED_SOLDIERS'; now: number }
+  | { type: 'GRANT_TEST_RESOURCES'; amount: number };

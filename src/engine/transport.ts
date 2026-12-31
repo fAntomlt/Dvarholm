@@ -1,3 +1,4 @@
+import { createEmptyArmyState } from './army';
 import {
   applyCommand,
   createInitialState,
@@ -89,6 +90,7 @@ function migrateState(parsed: RealmState): RealmState {
       : generateExpeditionOffers(Date.now(), avgLv, 4);
   parsed.availableExpeditions = rawOffers.filter((o) => !activeBiomes.has(o.biome));
   parsed.storedBeams = parsed.storedBeams ?? 0;
+  parsed.army = parsed.army ?? createEmptyArmyState();
   parsed.nextExpeditionSpawnAt = parsed.nextExpeditionSpawnAt ?? Date.now() + 18 * 60_000;
   parsed.availableDelveIds = Array.isArray(parsed.availableDelveIds)
     ? parsed.availableDelveIds
