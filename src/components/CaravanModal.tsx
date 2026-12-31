@@ -27,30 +27,15 @@ const RES_ICON: Record<ResourceKey, string> = {
 
 function OfferVisual({ offer }: { offer: CaravanOffer }) {
   if (offer.kind === 'resource' && offer.resource) {
-    return <img src={RES_ICON[offer.resource]} alt={offer.label} style={{ width: 26, height: 26 }} />;
+    return <img src={RES_ICON[offer.resource]} alt={offer.label} style={{ width: 26, height: 26, objectFit: 'contain' }} />;
   }
-  if (offer.kind === 'worm') {
-    return (
-      <svg viewBox="0 0 36 36" width="26" height="26">
-        <path d="M8,24 Q14,10 20,20 Q26,28 30,12" fill="none" stroke="#e08982" strokeWidth="5" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (offer.kind === 'lure') {
-    return (
-      <svg viewBox="0 0 36 36" width="26" height="26">
-        <ellipse cx="18" cy="18" rx="10" ry="6" fill="#ffbe42" stroke="#7a4c0e" strokeWidth="1.5" />
-        <path d="M26,18 L32,13 L32,23 Z" fill="#ff5e47" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 36 36" width="26" height="26">
-      <line x1="7" y1="29" x2="28" y2="8" stroke="#d9b37c" strokeWidth="3" />
-      <polygon points="29,7 22,8 28,14" fill="#d4dee6" />
-      <path d="M6,26 L12,26 M10,30 L10,24" stroke="#d94f3d" strokeWidth="2.5" />
-    </svg>
-  );
+  const src =
+    offer.kind === 'worm'
+      ? '/assets/icons/icon_worm.png'
+      : offer.kind === 'lure'
+        ? '/assets/icons/icon_lure.png'
+        : '/assets/icons/icon_arrow.png';
+  return <img src={src} alt={offer.label} style={{ width: 26, height: 26, objectFit: 'contain' }} />;
 }
 
 /** Crusader-Kings Split Caravan Stage: Randomized Gold-Only Stock (Materials + Supplies) & Risk-Weighted Barter */

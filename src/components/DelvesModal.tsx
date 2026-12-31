@@ -38,20 +38,20 @@ const GEAR_ICON: Record<string, string> = {
   iron_shortsword: '/assets/icons/bp_shortsword.png',
   steel_longsword: '/assets/icons/bp_shortsword.png',
   bearded_axe: '/assets/icons/bp_axe.png',
-  ashwood_longbow: '/assets/icons/icon_bow.png',
-  elder_staff: '/assets/icons/res_herbs.png',
+  ashwood_longbow: '/assets/icons/bp_warbow.png',
+  elder_staff: '/assets/icons/bp_staff.png',
   heater_shield: '/assets/icons/bp_shield.png',
-  buckler_bracer: '/assets/icons/bp_shield.png',
-  runic_ward: '/assets/icons/rec_salve.png',
+  buckler_bracer: '/assets/icons/bp_buckler.png',
+  runic_ward: '/assets/icons/bp_ward.png',
   master_plowshare: '/assets/icons/bp_plowshare.png',
-  war_horn_charm: '/assets/icons/ui_delves.png',
+  war_horn_charm: '/assets/icons/bp_warhorn.png',
 };
 
 const ROLE_SKILL_META: Record<string, { icon: string; badge: string; color: string }> = {
   Vanguard: { icon: '/assets/icons/bp_shield.png', badge: 'Shield + Counter', color: '#7cd4ff' },
-  Ranger: { icon: '/assets/icons/icon_bow.png', badge: 'Piercing Volley', color: '#ff9c59' },
+  Ranger: { icon: '/assets/icons/bp_warbow.png', badge: 'Piercing Volley', color: '#ff9c59' },
   Berserker: { icon: '/assets/icons/bp_axe.png', badge: 'Heavy Stun', color: '#ff6e59' },
-  Herbalist: { icon: '/assets/icons/res_herbs.png', badge: 'Squad Heal', color: '#7fe88f' },
+  Herbalist: { icon: '/assets/icons/bp_staff.png', badge: 'Squad Heal', color: '#7fe88f' },
 };
 
 const QUALITY_COLORS: Record<ForgeQuality, string> = {

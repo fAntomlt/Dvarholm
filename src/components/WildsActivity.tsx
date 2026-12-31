@@ -162,11 +162,15 @@ export function WildsActivity({
   const riverBgRef = useRef<HTMLImageElement | null>(null);
   const forestBgRef = useRef<HTMLImageElement | null>(null);
   const wildsSpritesRef = useRef<{
-    fish?: HTMLImageElement;
+    fish_common?: HTMLImageElement;
+    fish_rare?: HTMLImageElement;
+    fish_epic?: HTMLImageElement;
+    fish_legendary?: HTMLImageElement;
     stag?: HTMLImageElement;
     boar?: HTMLImageElement;
     fox?: HTMLImageElement;
-    villager?: HTMLImageElement;
+    fisher?: HTMLImageElement;
+    hunter?: HTMLImageElement;
     rod?: HTMLImageElement;
     bow?: HTMLImageElement;
     arrow?: HTMLImageElement;
@@ -185,7 +189,7 @@ export function WildsActivity({
     };
     const loadSp = (
       src: string,
-      key: 'fish' | 'stag' | 'boar' | 'fox' | 'villager' | 'rod' | 'bow' | 'arrow',
+      key: keyof typeof wildsSpritesRef.current,
     ) => {
       const img = new Image();
       img.src = src;
@@ -193,11 +197,15 @@ export function WildsActivity({
         wildsSpritesRef.current[key] = img;
       };
     };
-    loadSp('/assets/wilds/fish_trout.png', 'fish');
+    loadSp('/assets/wilds/fish_trout.png', 'fish_common');
+    loadSp('/assets/wilds/fish_carp.png', 'fish_rare');
+    loadSp('/assets/wilds/fish_pike.png', 'fish_epic');
+    loadSp('/assets/wilds/fish_sturgeon.png', 'fish_legendary');
     loadSp('/assets/wilds/animal_stag.png', 'stag');
     loadSp('/assets/wilds/animal_boar.png', 'boar');
     loadSp('/assets/wilds/animal_fox.png', 'fox');
-    loadSp('/assets/sprites/villager_walk_2.png', 'villager');
+    loadSp('/assets/wilds/fisher_sprite.png', 'fisher');
+    loadSp('/assets/wilds/hunter_sprite.png', 'hunter');
     loadSp('/assets/icons/icon_rod.png', 'rod');
     loadSp('/assets/icons/icon_bow.png', 'bow');
     loadSp('/assets/icons/icon_arrow.png', 'arrow');
@@ -453,27 +461,30 @@ export function WildsActivity({
               ctx.stroke();
             }
 
-            // Hand-Painted Fisher Sprite & Rod on the River Pier
-            const bob = Math.sin(elapsed * (fishPhaseRef.current === 'reeling' ? 8 : 2.2)) * 2.0;
-            const vilImg = wildsSpritesRef.current.villager;
-            if (vilImg) {
-              ctx.drawImage(vilImg, 28, 108 + bob, 68, 96);
-            }
-            const rodImg = wildsSpritesRef.current.rod;
-            const rodTipX = 162;
-            const rodTipY = 78 + (fishPhaseRef.current === 'reeling' ? Math.sin(elapsed * 12) * 8 : 0);
-            if (rodImg) {
+            // Bespoke Hand-Painted River Fisher grounded squarely on the wooden pier planks!
+            const bob = Math.sin(elapsed * (fishPhaseRef.current === 'reeling' ? 8 : 2.2)) * 1.2;
+            const fisherImg = wildsSpritesRef.current.fisher;
+            const rodTipX = 212;
+            const rodTipY = 104 + (fishPhaseRef.current === 'reeling' ? Math.sin(elapsed * 12) * 7 : 0);
+            if (fisherImg) {
+              // Grounded contact shadow directly on the wooden pier deck
+              ctx.fillStyle = 'rgba(10, 7, 4, 0.45)';
+              ctx.beginPath();
+              ctx.ellipse(122, 228, 28, 7, 0, 0, Math.PI * 2);
+              ctx.fill();
               ctx.save();
-              ctx.translate(82, 146 + bob);
-              ctx.rotate(-0.42 + (fishPhaseRef.current === 'reeling' ? Math.sin(elapsed * 12) * 0.08 : 0));
-              ctx.drawImage(rodImg, -8, -68, 76, 76);
+              ctx.translate(82, 114 + bob);
+              if (fishPhaseRef.current === 'reeling') {
+                ctx.rotate(Math.sin(elapsed * 9) * 0.025);
+              }
+              ctx.drawImage(fisherImg, 0, 0, 128, 118);
               ctx.restore();
             } else {
               ctx.strokeStyle = curRodTier.color;
               ctx.lineWidth = 3.5;
               ctx.beginPath();
-              ctx.moveTo(80, 144 + bob);
-              ctx.quadraticCurveTo(122, 95, rodTipX, rodTipY);
+              ctx.moveTo(128, 178 + bob);
+              ctx.quadraticCurveTo(164, 122, rodTipX, rodTipY);
               ctx.stroke();
             }
 
@@ -506,7 +517,14 @@ export function WildsActivity({
               ctx.translate(258, fishYRef.current);
               ctx.shadowColor = f.glow;
               ctx.shadowBlur = f.rarity === 'common' ? 10 : 22;
-              const fishImg = wildsSpritesRef.current.fish;
+              const fishImg =
+                f.rarity === 'legendary'
+                  ? wildsSpritesRef.current.fish_legendary
+                  : f.rarity === 'epic'
+                    ? wildsSpritesRef.current.fish_epic
+                    : f.rarity === 'rare'
+                      ? wildsSpritesRef.current.fish_rare
+                      : wildsSpritesRef.current.fish_common;
               if (fishImg) {
                 const fw = 40 * sz;
                 const fh = 24 * sz;
@@ -542,20 +560,18 @@ export function WildsActivity({
               ctx.fillRect(0, 0, w, h);
             }
 
-            // Hand-Painted Medieval Hunter Sprite & Recurve Bow (bottom-left)
-            const vilImg = wildsSpritesRef.current.villager;
-            if (vilImg) {
-              ctx.drawImage(vilImg, 12, 152, 66, 94);
-            }
-            const bowImg = wildsSpritesRef.current.bow;
-            if (bowImg) {
+            // Bespoke Hand-Painted Kneeling Woodland Hunter firmly grounded on the forest floor!
+            const hunterImg = wildsSpritesRef.current.hunter;
+            if (hunterImg) {
+              ctx.fillStyle = 'rgba(10, 14, 8, 0.48)';
+              ctx.beginPath();
+              ctx.ellipse(66, 248, 36, 9, 0, 0, Math.PI * 2);
+              ctx.fill();
               ctx.save();
-              ctx.translate(64, 196);
-              const aimAngle = Math.atan2(aimPosRef.current.y - 196, aimPosRef.current.x - 64);
-              ctx.rotate(Math.max(-0.8, Math.min(0.4, aimAngle)));
-              const drawStretch = 1 + drawChargeRef.current * 0.14;
+              const drawStretch = 1 + drawChargeRef.current * 0.05;
+              ctx.translate(18, 142);
               ctx.scale(drawStretch, 1);
-              ctx.drawImage(bowImg, -22, -26, 48, 52);
+              ctx.drawImage(hunterImg, 0, 0, 102, 110);
               ctx.restore();
             } else {
               ctx.strokeStyle = curBowTier.color;
@@ -592,17 +608,27 @@ export function WildsActivity({
               ctx.restore();
             }
 
-            // Flying Arrow
+            // Flying Hand-Painted Arrow
             const arr = arrowRef.current;
             if (arr) {
               const curX = arr.x + (arr.tx - arr.x) * arr.progress;
               const curY = arr.y + (arr.ty - arr.y) * arr.progress - Math.sin(arr.progress * Math.PI) * 34;
-              ctx.strokeStyle = '#ffe580';
-              ctx.lineWidth = 3;
-              ctx.beginPath();
-              ctx.moveTo(curX - 12, curY + 4);
-              ctx.lineTo(curX, curY);
-              ctx.stroke();
+              const arrImg = wildsSpritesRef.current.arrow;
+              if (arrImg) {
+                const ang = Math.atan2(arr.ty - arr.y - Math.cos(arr.progress * Math.PI) * 34, arr.tx - arr.x);
+                ctx.save();
+                ctx.translate(curX, curY);
+                ctx.rotate(ang + Math.PI * 0.25);
+                ctx.drawImage(arrImg, -14, -14, 28, 28);
+                ctx.restore();
+              } else {
+                ctx.strokeStyle = '#ffe580';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.moveTo(curX - 12, curY + 4);
+                ctx.lineTo(curX, curY);
+                ctx.stroke();
+              }
             }
 
             // Free-Aim Reticle

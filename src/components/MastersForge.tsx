@@ -7,6 +7,7 @@ import type { ForgeQuality, HeroRole, QuenchType, RealmState, ResourceKey } from
 
 interface MastersForgeProps {
   state: RealmState;
+  initialTargetBuildId?: string | null;
   onCompleteForge: (
     blueprint: ForgeBlueprint,
     score: number,
@@ -157,13 +158,13 @@ function BlueprintIcon({ id }: { id: string }) {
     reinforced_beams: '/assets/icons/bp_beams.png',
     iron_shortsword: '/assets/icons/bp_shortsword.png',
     bearded_axe: '/assets/icons/bp_axe.png',
-    ashwood_longbow: '/assets/icons/icon_bow.png',
-    elder_staff: '/assets/icons/res_herbs.png',
+    ashwood_longbow: '/assets/icons/bp_warbow.png',
+    elder_staff: '/assets/icons/bp_staff.png',
     heater_shield: '/assets/icons/bp_shield.png',
-    buckler_bracer: '/assets/icons/bp_shield.png',
-    runic_ward: '/assets/icons/rec_salve.png',
+    buckler_bracer: '/assets/icons/bp_buckler.png',
+    runic_ward: '/assets/icons/bp_ward.png',
     master_plowshare: '/assets/icons/bp_plowshare.png',
-    war_horn_charm: '/assets/icons/ui_delves.png',
+    war_horn_charm: '/assets/icons/bp_warhorn.png',
   };
   return (
     <img
@@ -254,6 +255,7 @@ function drawForgedShape(
 
 export function MastersForge({
   state,
+  initialTargetBuildId = null,
   onCompleteForge,
   onClose,
 }: MastersForgeProps) {
@@ -281,20 +283,18 @@ export function MastersForge({
 
   useEffect(() => {
     const manifest: Record<string, string> = {
-      anvil: '/assets/forge/anvil.png',
+      forge_bg: '/assets/forge/forge_bg.jpg',
       hammer: '/assets/forge/hammer.png',
-      bellows: '/assets/forge/bellows.png',
-      barrel: '/assets/forge/quench_barrel.png',
       reinforced_beams: '/assets/icons/bp_beams.png',
       iron_shortsword: '/assets/icons/bp_shortsword.png',
       bearded_axe: '/assets/icons/bp_axe.png',
-      ashwood_longbow: '/assets/icons/icon_bow.png',
-      elder_staff: '/assets/icons/res_herbs.png',
+      ashwood_longbow: '/assets/icons/bp_warbow.png',
+      elder_staff: '/assets/icons/bp_staff.png',
       heater_shield: '/assets/icons/bp_shield.png',
-      buckler_bracer: '/assets/icons/bp_shield.png',
-      runic_ward: '/assets/icons/rec_salve.png',
+      buckler_bracer: '/assets/icons/bp_buckler.png',
+      runic_ward: '/assets/icons/bp_ward.png',
       master_plowshare: '/assets/icons/bp_plowshare.png',
-      war_horn_charm: '/assets/icons/ui_delves.png',
+      war_horn_charm: '/assets/icons/bp_warhorn.png',
     };
     for (const [key, src] of Object.entries(manifest)) {
       const img = new Image();
@@ -320,6 +320,10 @@ export function MastersForge({
 
   const bp = FORGE_BLUEPRINTS.find((b) => b.id === selectedBpId) ?? FORGE_BLUEPRINTS[0];
   const activeBuild =
+    (initialTargetBuildId
+      ? state.buildings.find((b) => b.id === initialTargetBuildId && Boolean(b.construction)) ??
+        (state.husbandry ?? []).find((u) => u.id === initialTargetBuildId && Boolean(u.construction))
+      : null) ??
     state.buildings.find((b) => Boolean(b.construction)) ??
     (state.husbandry ?? []).find((u) => Boolean(u.construction)) ??
     null;
@@ -476,130 +480,30 @@ export function MastersForge({
           }
           ctx.clearRect(-10, -10, w + 20, h + 20);
 
-          // Atmospheric Medieval Blacksmith Forge Interior Backdrop (stone brick walls, arched furnace hearth, flickering flames, rafters)
+          // Oil-Painted Blacksmith Workshop Interior Backdrop + dynamic firelight pulse
           const tNow = performance.now() / 1000;
-          const bgGrad = ctx.createRadialGradient(w / 2, h * 0.36, 20, w / 2, h * 0.5, w * 0.72);
-          const glowAlpha =
-            stageRef.current === 'heat' ? 0.36 + (heatRef.current / 100) * 0.44 : 0.30;
-          bgGrad.addColorStop(0, `rgba(245, 126, 36, ${glowAlpha})`);
-          bgGrad.addColorStop(0.45, '#331d12');
-          bgGrad.addColorStop(1, '#120a06');
-          ctx.fillStyle = bgGrad;
-          ctx.fillRect(0, 0, w, h);
-
-          // Soot-darkened stone brick wall courses
-          ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
-          ctx.lineWidth = 1;
-          for (let row = 0; row < 8; row++) {
-            const ry = row * 34;
-            ctx.beginPath();
-            ctx.moveTo(0, ry);
-            ctx.lineTo(w, ry);
-            ctx.stroke();
-            const off = (row % 2) * 28;
-            for (let col = off; col < w; col += 56) {
-              ctx.beginPath();
-              ctx.moveTo(col, ry);
-              ctx.lineTo(col, ry + 34);
-              ctx.stroke();
-            }
-          }
-
-          // Arched Stone Furnace Hearth in center-back
-          ctx.save();
-          ctx.fillStyle = '#1b110c';
-          ctx.strokeStyle = '#574335';
-          ctx.lineWidth = 7;
-          ctx.beginPath();
-          ctx.arc(w / 2, 124, 96, Math.PI, 0);
-          ctx.lineTo(w / 2 + 96, 178);
-          ctx.lineTo(w / 2 - 96, 178);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          // Roaring orange-gold coal bed & flickering furnace flames
-          const flameIntensity = stageRef.current === 'heat' ? 0.65 + (heatRef.current / 100) * 0.35 : 0.55;
-          const fireGrad = ctx.createRadialGradient(w / 2, 146, 12, w / 2, 134, 92);
-          fireGrad.addColorStop(0, `rgba(255, 232, 130, ${flameIntensity})`);
-          fireGrad.addColorStop(0.45, `rgba(245, 118, 28, ${flameIntensity * 0.85})`);
-          fireGrad.addColorStop(1, 'rgba(140, 28, 8, 0)');
-          ctx.fillStyle = fireGrad;
-          ctx.beginPath();
-          ctx.arc(w / 2, 126, 90, Math.PI, 0);
-          ctx.lineTo(w / 2 + 90, 174);
-          ctx.lineTo(w / 2 - 90, 174);
-          ctx.closePath();
-          ctx.fill();
-
-          for (let fl = 0; fl < 5; fl++) {
-            const fx = w / 2 - 52 + fl * 26;
-            const fh = (24 + Math.sin(tNow * 9 + fl * 1.7) * 9) * (0.7 + flameIntensity * 0.5);
-            ctx.fillStyle = fl % 2 === 0 ? 'rgba(255, 205, 86, 0.72)' : 'rgba(255, 124, 36, 0.68)';
-            ctx.beginPath();
-            ctx.moveTo(fx - 12, 152);
-            ctx.quadraticCurveTo(fx - 2, 152 - fh, fx + Math.sin(tNow * 7 + fl) * 4, 152 - fh - 10);
-            ctx.quadraticCurveTo(fx + 8, 152 - fh * 0.5, fx + 12, 152);
-            ctx.closePath();
-            ctx.fill();
-          }
-          ctx.restore();
-
-          // Dark timber floor plinth beneath anvil & workshop props
-          ctx.fillStyle = 'rgba(14, 9, 6, 0.72)';
-          ctx.fillRect(0, 232, w, h - 232);
-          ctx.strokeStyle = 'rgba(181, 135, 62, 0.28)';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(0, 232);
-          ctx.lineTo(w, 232);
-          ctx.stroke();
-
-          // Animated Hand-Painted Forge Bellows (left) & Quench Barrel (right)
           const fImgs = forgeImgsRef.current;
-          if (fImgs.bellows) {
-            const pump = stageRef.current === 'heat' ? 1 - (heatRef.current / 100) * 0.14 : 1;
-            ctx.save();
-            ctx.translate(64, 152);
-            ctx.scale(1, pump);
-            ctx.drawImage(fImgs.bellows, -46, -34, 92, 68);
-            ctx.restore();
-          }
-          if (fImgs.barrel) {
-            ctx.save();
-            ctx.globalAlpha = stageRef.current === 'quench' ? 1 : 0.72;
-            ctx.drawImage(fImgs.barrel, w - 100, 134, 82, 96);
-            ctx.restore();
-          }
-
-          // Hand-Painted Iron Anvil on Oak Stump
-          if (fImgs.anvil) {
-            ctx.drawImage(fImgs.anvil, w / 2 - 148, 150, 296, 122);
+          if (fImgs.forge_bg) {
+            ctx.drawImage(fImgs.forge_bg, 0, 0, w, h);
+            const fireAlpha =
+              stageRef.current === 'heat'
+                ? 0.12 + (heatRef.current / 100) * 0.24
+                : 0.08 + Math.sin(tNow * 6.5) * 0.03;
+            const glow = ctx.createRadialGradient(w / 2, h * 0.42, 16, w / 2, h * 0.45, w * 0.56);
+            glow.addColorStop(0, `rgba(255, 164, 52, ${fireAlpha})`);
+            glow.addColorStop(1, 'rgba(18, 10, 6, 0.22)');
+            ctx.fillStyle = glow;
+            ctx.fillRect(0, 0, w, h);
           } else {
-            const anvilGrad = ctx.createLinearGradient(0, 162, 0, 265);
-            anvilGrad.addColorStop(0, '#555259');
-            anvilGrad.addColorStop(0.4, '#323036');
-            anvilGrad.addColorStop(1, '#1c1a1e');
-            ctx.fillStyle = anvilGrad;
-            ctx.strokeStyle = '#736f78';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(92, 166);
-            ctx.lineTo(448, 166);
-            ctx.lineTo(482, 184);
-            ctx.lineTo(412, 204);
-            ctx.lineTo(398, 250);
-            ctx.lineTo(428, 264);
-            ctx.lineTo(122, 264);
-            ctx.lineTo(152, 250);
-            ctx.lineTo(138, 204);
-            ctx.lineTo(72, 184);
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
+            const bgGrad = ctx.createRadialGradient(w / 2, h * 0.36, 20, w / 2, h * 0.5, w * 0.72);
+            bgGrad.addColorStop(0, 'rgba(245, 126, 36, 0.36)');
+            bgGrad.addColorStop(0.45, '#331d12');
+            bgGrad.addColorStop(1, '#120a06');
+            ctx.fillStyle = bgGrad;
+            ctx.fillRect(0, 0, w, h);
           }
 
-          // Hand-Painted Blueprint Item Sprite on the Anvil with Dynamic Incandescent Heat Glow!
+          // Hand-Painted Blueprint Item Sprite centered in the Forge with Dynamic Incandescent Heat Glow!
           const temp =
             stageRef.current === 'idle'
               ? 24
@@ -612,11 +516,16 @@ export function MastersForge({
           const itemImg = forgeImgsRef.current[bpIdRef.current];
           if (itemImg) {
             ctx.save();
+            // Soft grounded shadow beneath the forged workpiece
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+            ctx.beginPath();
+            ctx.ellipse(w / 2, 212, 54, 13, 0, 0, Math.PI * 2);
+            ctx.fill();
             // Warm incandescent aura behind & around the crafted item as it heats up
             ctx.shadowColor = `rgba(${r}, ${Math.max(95, g)}, 28, ${Math.min(1, 0.3 + temp / 95)})`;
             ctx.shadowBlur = 14 + temp * 0.28;
-            ctx.translate(w / 2, 140);
-            ctx.drawImage(itemImg, -56, -56, 112, 112);
+            ctx.translate(w / 2, 162);
+            ctx.drawImage(itemImg, -62, -62, 124, 124);
             if (temp > 35) {
               ctx.globalCompositeOperation = 'lighter';
               ctx.globalAlpha = Math.min(0.55, (temp - 30) / 120);
@@ -660,12 +569,17 @@ export function MastersForge({
             ctx.stroke();
           }
 
-          // Animated Swinging Hand-Painted Blacksmith Hammer!
+          // Animated Top-to-Bottom Blacksmith Hammer Strike (raises high -> slams down onto steel!)
           const sw = hammerSwingRef.current;
           if (sw) {
             ctx.save();
-            ctx.translate(sw.x + 48, sw.y - 10);
-            const angle = -1.1 + Math.sin(sw.progress * Math.PI) * 1.25;
+            ctx.translate(sw.x + 52, sw.y - 18);
+            // Smooth top-down strike arc: starts raised (+0.95 rad), whips down to impact (-0.28 rad), rebounds
+            const strikeCurve =
+              sw.progress < 0.45
+                ? Math.sin((sw.progress / 0.45) * (Math.PI / 2))
+                : Math.cos(((sw.progress - 0.45) / 0.55) * (Math.PI / 2));
+            const angle = 0.95 - strikeCurve * 1.25;
             ctx.rotate(angle);
             if (forgeImgsRef.current.hammer) {
               ctx.drawImage(forgeImgsRef.current.hammer, -76, -42, 86, 86);

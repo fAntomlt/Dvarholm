@@ -58,9 +58,9 @@ const RES_ICON: Record<ResourceKey, string> = {
 
 const BIOME_SCENE_BG: Record<string, string> = {
   forest: '/assets/wilds/forest_glade.jpg',
-  crags: '/assets/map/valley_autumn.jpg',
+  crags: '/assets/world/biome_crags.jpg',
   road: '/assets/wilds/river_pier.jpg',
-  ruins: '/assets/map/valley_winter.jpg',
+  ruins: '/assets/world/biome_ruins.jpg',
 };
 
 const DELVE_ICON: Record<string, string> = {
@@ -71,9 +71,9 @@ const DELVE_ICON: Record<string, string> = {
 
 const ROLE_SKILL_META: Record<string, { icon: string }> = {
   Vanguard: { icon: '/assets/icons/bp_shield.png' },
-  Ranger: { icon: '/assets/icons/icon_bow.png' },
+  Ranger: { icon: '/assets/icons/bp_warbow.png' },
   Berserker: { icon: '/assets/icons/bp_axe.png' },
-  Herbalist: { icon: '/assets/icons/res_herbs.png' },
+  Herbalist: { icon: '/assets/icons/bp_staff.png' },
 };
 
 const PHASE_COLOR: Record<'marching' | 'working' | 'returning' | 'done', string> = {
@@ -187,6 +187,30 @@ export function WorldMapModal({
 
   const delveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const warCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const combatImgsRef = useRef<Record<string, HTMLImageElement>>({});
+
+  useEffect(() => {
+    const manifest: Record<string, string> = {
+      delve_arena: '/assets/world/delve_arena.jpg',
+      war_battlefield: '/assets/world/war_battlefield.jpg',
+      Vanguard: '/assets/combat/fighter_vanguard.png',
+      Ranger: '/assets/combat/fighter_ranger.png',
+      Berserker: '/assets/combat/fighter_berserker.png',
+      Herbalist: '/assets/combat/fighter_herbalist.png',
+      enemy_raider: '/assets/combat/enemy_raider.png',
+      pine_den: '/assets/combat/boss_pine.png',
+      sunken_mine: '/assets/combat/boss_mine.png',
+      frostfang_ruins: '/assets/combat/boss_frostfang.png',
+      arrow: '/assets/icons/icon_arrow.png',
+    };
+    for (const [k, src] of Object.entries(manifest)) {
+      const img = new Image();
+      img.src = src;
+      img.onload = () => {
+        combatImgsRef.current[k] = img;
+      };
+    }
+  }, []);
   const delveBattleRef = useRef<ActiveDelveBattle | null>(null);
   const floatsRef = useRef<CombatFloat[]>([]);
   const flashRef = useRef<{ hero: number; enemy: number; ultText: string; ultTimer: number }>({
@@ -501,67 +525,65 @@ export function WorldMapModal({
           const h = cvs.height;
           ctx.clearRect(0, 0, w, h);
 
-          const grad = ctx.createLinearGradient(0, 0, 0, h);
-          grad.addColorStop(0, '#1c1510');
-          grad.addColorStop(0.65, '#2b1e15');
-          grad.addColorStop(1, '#140e0a');
-          ctx.fillStyle = grad;
-          ctx.fillRect(0, 0, w, h);
-
-          ctx.fillStyle = 'rgba(214,169,92,0.08)';
-          ctx.fillRect(0, h - 44, w, 44);
-          ctx.strokeStyle = 'rgba(214,169,92,0.28)';
-          ctx.beginPath();
-          ctx.moveTo(0, h - 44);
-          ctx.lineTo(w, h - 44);
-          ctx.stroke();
+          const imgs = combatImgsRef.current;
+          if (imgs.delve_arena) {
+            ctx.drawImage(imgs.delve_arena, 0, 0, w, h);
+            ctx.fillStyle = 'rgba(12, 8, 5, 0.22)';
+            ctx.fillRect(0, 0, w, h);
+          } else {
+            const grad = ctx.createLinearGradient(0, 0, 0, h);
+            grad.addColorStop(0, '#1c1510');
+            grad.addColorStop(0.65, '#2b1e15');
+            grad.addColorStop(1, '#140e0a');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, w, h);
+          }
 
           const t = ts / 1000;
           b.squad.forEach((hero, idx) => {
             const def = HERO_DEFS[hero.defId];
-            const hx = 82 + idx * 38;
-            const hy = h - 54 + (idx % 2) * 8;
-            const lunge = Math.max(0, Math.sin(t * 5.2 + idx)) * 6;
-            ctx.fillStyle =
-              flashRef.current.hero > 0
-                ? '#ff877d'
-                : def?.role === 'Vanguard'
-                  ? '#5c8fc9'
-                  : def?.role === 'Ranger'
-                    ? '#52a362'
-                    : def?.role === 'Berserker'
-                      ? '#c95c38'
-                      : '#7d62c4';
+            const hx = 74 + idx * 46;
+            const hy = h - 38 + (idx % 2) * 8;
+            const lunge = Math.max(0, Math.sin(t * 5.2 + idx)) * 7;
+            const hImg = def ? imgs[def.role] : undefined;
+            ctx.save();
+            ctx.fillStyle = 'rgba(0,0,0,0.42)';
             ctx.beginPath();
-            ctx.roundRect(hx - 12 + lunge, hy - 22, 24, 34, 6);
+            ctx.ellipse(hx + lunge, hy + 10, 20, 6, 0, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = '#f4cf6e';
-            ctx.lineWidth = 1.6;
-            ctx.stroke();
-            ctx.fillStyle = '#e8c39e';
-            ctx.beginPath();
-            ctx.arc(hx + lunge, hy - 28, 9, 0, Math.PI * 2);
-            ctx.fill();
+            if (flashRef.current.hero > 0) ctx.filter = 'brightness(1.7) sepia(1) hue-rotate(-30deg)';
+            if (hImg) {
+              ctx.drawImage(hImg, hx - 30 + lunge, hy - 64, 62, 74);
+            } else {
+              ctx.fillStyle = '#5c8fc9';
+              ctx.fillRect(hx - 12 + lunge, hy - 36, 24, 38);
+            }
+            ctx.restore();
+            ctx.font = '700 9.5px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#f5e6cc';
+            ctx.fillText(getHeroDisplayName(hero).split(' ')[0], hx + lunge, hy + 21);
           });
 
           if (b.enemyHp > 0) {
-            const ex = 375;
-            const ey = h - 58;
-            const bob = Math.sin(t * 4.0) * 3;
-            ctx.fillStyle = flashRef.current.enemy > 0 ? '#ffffff' : '#8f2c24';
+            const ex = 380;
+            const ey = h - 36;
+            const bob = Math.sin(t * 4.0) * 3.5;
+            const bImg = imgs[b.delve.id] ?? imgs.enemy_raider;
+            ctx.save();
+            ctx.fillStyle = 'rgba(0,0,0,0.48)';
             ctx.beginPath();
-            ctx.roundRect(ex - 22, ey - 36 + bob, 44, 52, 8);
+            ctx.ellipse(ex, ey + 10, 34, 9, 0, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = b.enemyStunSec > 0 ? '#f5cb5c' : '#d96658';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            ctx.fillStyle = '#361a18';
-            ctx.beginPath();
-            ctx.arc(ex, ey - 44 + bob, 13, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = '#ff5947';
-            ctx.fillRect(ex - 6, ey - 46 + bob, 4, 3);
-            ctx.fillRect(ex + 2, ey - 46 + bob, 4, 3);
+            if (flashRef.current.enemy > 0) ctx.filter = 'brightness(2.0)';
+            else if (b.enemyStunSec > 0) ctx.filter = 'sepia(0.8) saturate(1.8)';
+            if (bImg) {
+              ctx.drawImage(bImg, ex - 56, ey - 98 + bob, 112, 112);
+            } else {
+              ctx.fillStyle = '#8f2c24';
+              ctx.fillRect(ex - 22, ey - 52 + bob, 44, 52);
+            }
+            ctx.restore();
           }
 
           ctx.font = '700 13px Cinzel, serif';
@@ -608,33 +630,19 @@ export function WorldMapModal({
           const t = ts / 1000;
           ctx.clearRect(0, 0, w, h);
 
-          // Dramatic dusk siege sky & misty battlefield horizon
-          const sky = ctx.createLinearGradient(0, 0, 0, h);
-          sky.addColorStop(0, isFighting ? '#2e100d' : '#1f1612');
-          sky.addColorStop(0.6, isFighting ? '#4d1f16' : '#302016');
-          sky.addColorStop(1, '#160e09');
-          ctx.fillStyle = sky;
-          ctx.fillRect(0, 0, w, h);
-
-          // Ground meadow & siege road
-          ctx.fillStyle = '#241a11';
-          ctx.fillRect(0, h - 48, w, 48);
-          ctx.strokeStyle = 'rgba(244, 207, 110, 0.28)';
-          ctx.beginPath();
-          ctx.moveTo(0, h - 48);
-          ctx.lineTo(w, h - 48);
-          ctx.stroke();
-
-          // Left: Dvarholm Stone Rampart & Watchtower silhouette
-          ctx.fillStyle = '#3d3632';
-          ctx.fillRect(14, h - 106, 44, 60);
-          ctx.fillRect(10, h - 116, 12, 12);
-          ctx.fillRect(30, h - 116, 12, 12);
-          ctx.fillRect(50, h - 116, 12, 12);
-          ctx.fillStyle = '#ff9c38';
-          ctx.beginPath();
-          ctx.arc(36, h - 84, 5 + Math.sin(t * 9) * 1.5, 0, Math.PI * 2);
-          ctx.fill();
+          const imgs = combatImgsRef.current;
+          if (imgs.war_battlefield) {
+            ctx.drawImage(imgs.war_battlefield, 0, 0, w, h);
+            ctx.fillStyle = isFighting ? 'rgba(42, 12, 8, 0.22)' : 'rgba(14, 10, 8, 0.28)';
+            ctx.fillRect(0, 0, w, h);
+          } else {
+            const sky = ctx.createLinearGradient(0, 0, 0, h);
+            sky.addColorStop(0, isFighting ? '#2e100d' : '#1f1612');
+            sky.addColorStop(0.6, isFighting ? '#4d1f16' : '#302016');
+            sky.addColorStop(1, '#160e09');
+            ctx.fillStyle = sky;
+            ctx.fillRect(0, 0, w, h);
+          }
 
           // Animated Flying Volley Arrows from Watchtower during live battle!
           if (isFighting) {
@@ -642,19 +650,27 @@ export function WorldMapModal({
               const prog = (t * 0.9 + i * 0.25) % 1;
               const ax = 68 + prog * (w - 150);
               const ay = h - 92 - Math.sin(prog * Math.PI) * 44;
-              ctx.strokeStyle = '#ffe27a';
-              ctx.lineWidth = 2;
-              ctx.beginPath();
-              ctx.moveTo(ax - 10, ay + 2);
-              ctx.lineTo(ax, ay);
-              ctx.stroke();
+              if (imgs.arrow) {
+                ctx.save();
+                ctx.translate(ax, ay);
+                ctx.rotate(-0.35 + prog * 0.7);
+                ctx.drawImage(imgs.arrow, -11, -11, 22, 22);
+                ctx.restore();
+              } else {
+                ctx.strokeStyle = '#ffe27a';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(ax - 10, ay + 2);
+                ctx.lineTo(ax, ay);
+                ctx.stroke();
+              }
             }
 
             // Clashing sparks in center battlefield
             for (let s = 0; s < 10; s++) {
               const ang = t * 5 + s * 1.9;
               const sx = w / 2 + Math.cos(ang) * (18 + (s % 4) * 10);
-              const sy = h - 62 + Math.sin(ang * 1.7) * 14;
+              const sy = h - 54 + Math.sin(ang * 1.7) * 14;
               ctx.fillStyle = s % 2 === 0 ? '#ffcf5c' : '#ff6a4d';
               ctx.beginPath();
               ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
@@ -662,27 +678,42 @@ export function WorldMapModal({
             }
           }
 
-          // Animated Garrison Defenders (left) vs Bandit Raiders (right)
-          const defCount = Math.max(1, Math.min(4, activeWarDefIds.length));
-          for (let i = 0; i < defCount; i++) {
-            const dx = (isFighting ? 168 : 112) + i * 24 + (isFighting ? Math.sin(t * 7 + i) * 5 : 0);
-            const dy = h - 54 + (i % 2) * 6;
-            ctx.fillStyle = '#4f82bd';
-            ctx.fillRect(dx - 6, dy - 20, 12, 20);
-            ctx.fillStyle = '#e8c39e';
+          // Animated Hand-Painted Defenders — renders OUR ACTUAL assigned squad heroes!
+          const actualDefenders = homeHeroes.filter((h) => activeWarDefIds.includes(h.id)).slice(0, 4);
+          actualDefenders.forEach((hero, i) => {
+            const def = HERO_DEFS[hero.defId];
+            const dx = (isFighting ? 148 : 96) + i * 38 + (isFighting ? Math.sin(t * 7 + i) * 6 : 0);
+            const dy = h - 32 + (i % 2) * 8;
+            const hImg = def ? imgs[def.role] : imgs.Vanguard;
+            ctx.fillStyle = 'rgba(0,0,0,0.4)';
             ctx.beginPath();
-            ctx.arc(dx, dy - 24, 5, 0, Math.PI * 2);
+            ctx.ellipse(dx, dy + 8, 16, 5, 0, 0, Math.PI * 2);
             ctx.fill();
-          }
+            if (hImg) {
+              ctx.drawImage(hImg, dx - 26, dy - 56, 52, 64);
+            } else {
+              ctx.fillStyle = '#4f82bd';
+              ctx.fillRect(dx - 6, dy - 20, 12, 20);
+            }
+            ctx.font = '700 9px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#f5e6cc';
+            ctx.fillText(getHeroDisplayName(hero).split(' ')[0], dx, dy + 19);
+          });
           for (let j = 0; j < 4; j++) {
-            const ex = (isFighting ? w - 178 : w - 110) - j * 24 - (isFighting ? Math.sin(t * 7 + j) * 5 : 0);
-            const ey = h - 54 + (j % 2) * 6;
-            ctx.fillStyle = '#9e3028';
-            ctx.fillRect(ex - 6, ey - 20, 12, 20);
-            ctx.fillStyle = '#3d221c';
+            const ex = (isFighting ? w - 156 : w - 92) - j * 34 - (isFighting ? Math.sin(t * 7 + j) * 6 : 0);
+            const ey = h - 32 + (j % 2) * 8;
+            const rImg = imgs.enemy_raider;
+            ctx.fillStyle = 'rgba(0,0,0,0.4)';
             ctx.beginPath();
-            ctx.arc(ex, ey - 24, 5.5, 0, Math.PI * 2);
+            ctx.ellipse(ex, ey + 8, 16, 5, 0, 0, Math.PI * 2);
             ctx.fill();
+            if (rImg) {
+              ctx.drawImage(rImg, ex - 26, ey - 56, 52, 64);
+            } else {
+              ctx.fillStyle = '#9e3028';
+              ctx.fillRect(ex - 6, ey - 20, 12, 20);
+            }
           }
         }
       }
@@ -875,15 +906,15 @@ export function WorldMapModal({
 
                     <div
                       className={`exp-closeup-scene ${sceneClass}`}
-                      style={
-                        info.phase === 'working'
-                          ? {
-                              backgroundImage: `linear-gradient(180deg, rgba(16,10,5,0.22), rgba(16,10,5,0.58)), url('${
-                                BIOME_SCENE_BG[focusedJob.biome] ?? '/assets/wilds/forest_glade.jpg'
-                              }')`,
-                            }
-                          : undefined
-                      }
+                      style={{
+                        backgroundImage: `linear-gradient(180deg, rgba(16,10,5,0.22), rgba(16,10,5,0.58)), url('${
+                          info.phase === 'marching'
+                            ? '/assets/world/expedition_march.jpg'
+                            : info.phase === 'working'
+                              ? BIOME_SCENE_BG[focusedJob.biome] ?? '/assets/wilds/forest_glade.jpg'
+                              : '/assets/world/expedition_return.jpg'
+                        }')`,
+                      }}
                     >
                       <div className="exp-scene-phase-badge" style={{ borderColor: col, color: col }}>
                         {info.phase === 'marching' && 'Marching Outbound Trail'}
@@ -892,40 +923,88 @@ export function WorldMapModal({
                         {info.phase === 'done' && 'Arrived at Dvarholm Gates!'}
                       </div>
 
-                      <div
-                        className="exp-scene-caravan"
-                        style={{
-                          left:
-                            info.phase === 'marching'
-                              ? `${18 + (info.pct / 0.3) * 60}%`
-                              : info.phase === 'working'
-                                ? '50%'
-                                : info.phase === 'returning'
-                                  ? `${78 - ((info.pct - 0.7) / 0.3) * 60}%`
-                                  : '50%',
-                        }}
-                      >
-                        <img
-                          src="/assets/sprites/caravan_wagon.png"
-                          alt="Caravan"
-                          style={{
-                            width: 64,
-                            height: 50,
-                            objectFit: 'contain',
-                            transform: info.phase === 'returning' ? 'scaleX(-1)' : 'none',
-                          }}
-                        />
-                        <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
-                          {party.map((h) => (
-                            <img
-                              key={h.id}
-                              src={HERO_DEFS[h.defId]?.portrait}
-                              alt={getHeroDisplayName(h)}
-                              className="exp-scene-hero-mini"
-                            />
-                          ))}
+                      {/* Illuminated Travel Path Line for Marching & Returning Stages */}
+                      {(info.phase === 'marching' || info.phase === 'returning' || info.phase === 'done') && (() => {
+                        const caravanLeftPct =
+                          info.phase === 'marching'
+                            ? 14 + (info.pct / 0.3) * 72
+                            : info.phase === 'returning'
+                              ? 86 - ((info.pct - 0.7) / 0.3) * 72
+                              : 14;
+                        const fillPct =
+                          info.phase === 'marching'
+                            ? Math.min(100, (info.pct / 0.3) * 100)
+                            : info.phase === 'returning'
+                              ? Math.min(100, ((info.pct - 0.7) / 0.3) * 100)
+                              : 100;
+                        return (
+                          <div className="exp-trail-track">
+                            <span className="exp-trail-node left">
+                              <span className="exp-trail-dot" style={{ borderColor: col }} />
+                              <span>{info.phase === 'marching' ? 'Dvarholm' : focusedJob.name.split(' ')[0]}</span>
+                            </span>
+                            <div className="exp-trail-line">
+                              <div
+                                className="exp-trail-fill"
+                                style={{
+                                  width: `${fillPct}%`,
+                                  background: col,
+                                  marginLeft: info.phase === 'returning' ? 'auto' : undefined,
+                                }}
+                              />
+                            </div>
+                            <span className="exp-trail-node right">
+                              <span className="exp-trail-dot" style={{ borderColor: col }} />
+                              <span>{info.phase === 'marching' ? focusedJob.name.split(' ')[0] : 'Dvarholm'}</span>
+                            </span>
+                            <div
+                              className="exp-scene-caravan on-trail"
+                              style={{ left: `${caravanLeftPct}%` }}
+                            >
+                              <img
+                                src="/assets/sprites/caravan_wagon.png"
+                                alt="Caravan"
+                                style={{
+                                  width: 64,
+                                  height: 50,
+                                  objectFit: 'contain',
+                                  transform: info.phase === 'returning' ? 'scaleX(-1)' : 'none',
+                                }}
+                              />
+                              <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
+                                {party.map((h) => (
+                                  <img
+                                    key={h.id}
+                                    src={HERO_DEFS[h.defId]?.portrait}
+                                    alt={getHeroDisplayName(h)}
+                                    className="exp-scene-hero-mini"
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
+
+                      {info.phase === 'working' && (
+                        <div className="exp-scene-caravan" style={{ left: '50%' }}>
+                          <img
+                            src="/assets/sprites/caravan_wagon.png"
+                            alt="Caravan"
+                            style={{ width: 64, height: 50, objectFit: 'contain' }}
+                          />
+                          <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
+                            {party.map((h) => (
+                              <img
+                                key={h.id}
+                                src={HERO_DEFS[h.defId]?.portrait}
+                                alt={getHeroDisplayName(h)}
+                                className="exp-scene-hero-mini"
+                              />
+                            ))}
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </div>
 
                     <div className="exp-phase-strip">
@@ -1412,6 +1491,7 @@ export function WorldMapModal({
                           <img src={HERO_DEFS[h.defId]?.portrait} alt={getHeroDisplayName(h)} />
                           <span>
                             {getHeroDisplayName(h)} ·{' '}
+                            <strong style={{ color: '#f5cb5c' }}>{getHeroPower(h)} PWR</strong> ·{' '}
                             <strong style={{ color: cur < mhp * 0.45 ? '#ff7e75' : '#8fe87e' }}>
                               {Math.round((cur / Math.max(1, mhp)) * 100)}% HP
                             </strong>
