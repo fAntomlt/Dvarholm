@@ -15,7 +15,7 @@ interface BuildMenuProps {
   onClose: () => void;
 }
 
-type BuildTab = 'settlement' | 'farming' | 'husbandry' | 'workshop';
+type BuildTab = 'settlement' | 'farming' | 'husbandry' | 'workshop' | 'military';
 
 const RESOURCE_ICON: Record<ResourceKey, string> = {
   wood: '/assets/icons/res_wood.png',
@@ -37,6 +37,9 @@ const BUILDING_PREVIEW: Record<BuildingType, string> = {
   quarry: '/assets/sprites/quarry.png',
   granary: '/assets/sprites/granary.png',
   watchtower: '/assets/sprites/watchtower.png',
+  barracks: '/assets/sprites/keep_lv1.png',
+  training_grounds: '/assets/sprites/forge.png',
+  infirmary: '/assets/sprites/farmhouse.png',
 };
 
 /** Hand-painted isometric sprite previews for husbandry pens & orchards */
@@ -81,6 +84,7 @@ export function BuildMenu({ state, onSelectPlace, onClose }: BuildMenuProps) {
             ['farming', 'Farms'],
             ['husbandry', 'Pens'],
             ['workshop', 'Craft'],
+            ['military', 'Army'],
           ] as [BuildTab, string][]
         ).map(([id, label]) => (
           <button

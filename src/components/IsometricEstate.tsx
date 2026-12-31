@@ -201,16 +201,16 @@ const CROP_RIPE_SPRITE: Record<string, string> = {
   turnip: 'plot_ready_turnip',
   carrot: 'plot_ready_carrot',
   barley: 'plot_ready_barley',
-  rye: 'plot_ready_barley',
+  rye: 'plot_ready_rye',
   garlic: 'plot_ready_garlic',
   pumpkin: 'plot_ready_pumpkin',
   flax: 'plot_ready_flax',
-  woad: 'plot_ready_flax',
+  woad: 'plot_ready_woad',
   hops: 'plot_ready_hops',
   lavender: 'plot_ready_lavender',
-  sage: 'plot_ready_lavender',
+  sage: 'plot_ready_sage',
   saffron: 'plot_ready_saffron',
-  chamomile: 'plot_ready_flax',
+  chamomile: 'plot_ready_chamomile',
 };
 
 function getCropPlotVisual(
@@ -454,6 +454,33 @@ export function IsometricEstate({
 
     function drawDiamond(g: Graphics, cx: number, cy: number, w: number, h: number) {
       g.poly([cx, cy - h / 2, cx + w / 2, cy, cx, cy + h / 2, cx - w / 2, cy]);
+    }
+
+    /**
+     * Soft multi-layered directional sun-cast ground shadow (ZERO art quota!).
+     * Anchors every building, plot, pen, tree, rock, bush, and wagon directly into the terrain!
+     */
+    function createIsoGroundShadow(
+      rx: number,
+      ry: number,
+      ox = 8,
+      oy = 7,
+      strength = 1,
+    ): Graphics {
+      const sh = new Graphics();
+      const layers: Array<[number, number, number]> = [
+        [1.24, 0.065 * strength, 1.35],
+        [1.08, 0.095 * strength, 1.1],
+        [0.92, 0.13 * strength, 0.75],
+        [0.74, 0.16 * strength, 0.35],
+      ];
+      for (const [scale, alpha, shift] of layers) {
+        sh.ellipse(ox * shift, oy * shift, rx * scale, ry * scale).fill({
+          color: 0x0e0a06,
+          alpha,
+        });
+      }
+      return sh;
     }
 
     /** Modernized curved glowing golden-emerald bezier synergy arc with flowing energy dots! */
@@ -926,15 +953,27 @@ export function IsometricEstate({
       c.position.set(x, y);
       c.zIndex = (n.gridX + n.gridY) * 10 + 2;
 
-      const nodeTexKey = n.kind === 'tree' ? 'tree' : n.kind === 'rock' ? 'rock' : 'berry_bush';
-      const nodeTex = textures[nodeTexKey];
+      // Grounded directional shadow beneath every Tree, Rock, and Berry Bush
+      const shadowRx = n.kind === 'tree' ? 34 : n.kind === 'rock' ? 28 : 24;
+      const shadowRy = n.kind === 'tree' ? 16 : n.kind === 'rock' ? 13 : 11;
+      c.addChild(createIsoGroundShadow(shadowRx, shadowRy, 7, 5, 0.92));
+
+      const baseKey = n.kind === 'tree' ? 'tree' : n.kind === 'rock' ? 'rock' : 'berry_bush';
+      const seasonalKey =
+        season === 'winter'
+          ? `${baseKey}_winter`
+          : season === 'autumn' && n.kind !== 'rock'
+            ? `${baseKey}_autumn`
+            : season === 'spring' && n.kind !== 'rock'
+              ? `${baseKey}_spring`
+              : baseKey;
+      const nodeTex = textures[seasonalKey] ?? textures[baseKey];
       if (nodeTex) {
         const sp = new Sprite(nodeTex);
         sp.anchor.set(0.5, 0.78);
         const targetW = n.kind === 'tree' ? 98 : n.kind === 'rock' ? 76 : 64;
         sp.scale.set((targetW / nodeTex.width) * (n.variant === 1 ? 0.92 : 1.04));
         if (n.variant === 1) sp.scale.x *= -1;
-        sp.tint = season === 'winter' ? 0xd4e6f5 : season === 'autumn' ? 0xf5d6a8 : 0xffffff;
         c.addChild(sp);
       } else {
         const g = new Graphics();
@@ -965,31 +1004,27 @@ export function IsometricEstate({
       iconTex: Texture | undefined,
       yOffset: number,
       phaseSeed: number,
-      badgeKind: 'none' | 'scroll' | 'settler' = 'none',
+      badgeKind: 'none' | 'scroll' | 'settler' | 'raid' = 'none',
     ): Container {
       const pin = new Container();
       pin.position.set(0, yOffset);
       const bg = new Graphics();
-      // Downward pointer triangle connecting pin visually to the object below
       bg.poly([-6, 12, 6, 12, 0, 22]).fill({ color: rimColor });
       bg.circle(0, 0, 17).fill({ color: 0x1d120a, alpha: 0.94 }).stroke({ color: rimColor, width: 2.4 });
-      if (badgeKind === 'scroll') {
-        bg.roundRect(-8, -6, 16, 12, 2).fill({ color: 0xf7e6be }).stroke({ color: 0xd99b26, width: 1.5 });
-        bg.moveTo(-5, -2).lineTo(5, -2).stroke({ color: 0x7a5229, width: 1.4 });
-        bg.moveTo(-5, 2).lineTo(3, 2).stroke({ color: 0x7a5229, width: 1.4 });
-      } else if (badgeKind === 'settler') {
-        // Crisp medieval cottage-roof & doorway crest for arriving settlers
-        bg.poly([0, -9, 9, -1, 6, -1, 6, 7, -6, 7, -6, -1, -9, -1])
-          .fill({ color: 0xdff7e3 })
-          .stroke({ color: 0x2c6e3d, width: 1.4 });
-        bg.rect(-2, 1, 4, 6).fill({ color: 0x6b4423 });
-      }
       pin.addChild(bg);
-      if (iconTex && badgeKind === 'none') {
-        const sp = new Sprite(iconTex);
+      const resolvedTex =
+        badgeKind === 'scroll'
+          ? textures.pin_scroll
+          : badgeKind === 'settler'
+            ? textures.pin_settler
+            : badgeKind === 'raid'
+              ? textures.pin_raid
+              : iconTex;
+      if (resolvedTex) {
+        const sp = new Sprite(resolvedTex);
         sp.anchor.set(0.5);
-        sp.width = 22;
-        sp.height = 22;
+        sp.width = 23;
+        sp.height = 23;
         pin.addChild(sp);
       }
       floatingPins.push({ c: pin, baseY: yOffset, phase: phaseSeed });
@@ -1010,6 +1045,9 @@ export function IsometricEstate({
         -TILE_W * 0.52, 0,
       ]);
 
+      // Grounded directional shadow beneath every Orchard & Livestock Pen
+      c.addChild(createIsoGroundShadow(TILE_W * 0.44, TILE_H * 0.42, 7, 6, 0.85));
+
       // Law 9: Under-construction pens & orchards show real wooden scaffolding!
       if (unit.construction && textures.scaffolding) {
         const scaf = new Sprite(textures.scaffolding);
@@ -1017,8 +1055,8 @@ export function IsometricEstate({
         scaf.scale.set((TILE_W * 1.2) / textures.scaffolding.width);
         c.addChild(scaf);
       } else {
-        // Hand-painted isometric Pen / Orchard sprite!
-        const hTexKey =
+        // Hand-painted isometric Pen / Orchard sprite (+ Summer-base Winter snow overlay!)
+        const hBaseKey =
           unit.defId === 'chicken_coop'
             ? 'coop'
             : unit.defId === 'apiary'
@@ -1028,12 +1066,18 @@ export function IsometricEstate({
                 : unit.defId === 'vineyard'
                   ? 'vineyard'
                   : 'orchard';
-        const hTex = textures[hTexKey];
+        const hTexKey = season === 'winter' ? `${hBaseKey}_winter` : hBaseKey;
+        const hTex = textures[hTexKey] ?? textures[hBaseKey];
         if (hTex) {
           const sp = new Sprite(hTex);
           sp.anchor.set(0.5, 0.68);
           sp.scale.set((TILE_W * 1.26) / hTex.width);
-          sp.tint = season === 'winter' ? 0xd9e8f5 : season === 'autumn' ? 0xf5dfb8 : 0xffffff;
+          sp.tint =
+            season === 'winter' && !textures[hTexKey]
+              ? 0xd9e8f5
+              : season === 'autumn'
+                ? 0xf5dfb8
+                : 0xffffff;
           c.addChild(sp);
         }
 
@@ -1153,6 +1197,9 @@ export function IsometricEstate({
           -TILE_W * 0.52, 0,
         ]);
 
+        // Subtle grounded shadow beneath the Farm Plot fence & earth bed
+        container.addChild(createIsoGroundShadow(TILE_W * 0.44, TILE_H * 0.42, 5, 5, 0.68));
+
         const vis = getCropPlotVisual(plot, nowRef.current);
         const tex = textures[vis.texKey] ?? textures.plot_empty;
         if (tex) {
@@ -1184,13 +1231,6 @@ export function IsometricEstate({
             bl.circle(bx, by, 3.2).fill({ color: vis.blossomColor, alpha: 0.92 });
           }
           container.addChild(bl);
-        }
-
-        if (season === 'winter') {
-          const snow = new Graphics();
-          snow.ellipse(-20, -14, 14, 5).fill({ color: 0xeef6fc, alpha: 0.55 });
-          snow.ellipse(18, 10, 16, 5).fill({ color: 0xeef6fc, alpha: 0.55 });
-          container.addChild(snow);
         }
 
         if (plot.stage === 'ready' && textures.icon_food) {
@@ -1276,19 +1316,21 @@ export function IsometricEstate({
         shadow.ellipse(0, 2, 13, 6).fill({ color: 0x0e0a06, alpha: 0.35 });
         pc.addChild(shadow);
 
-        if (textures.villager_walk_1 && textures.villager_walk_2) {
+        if (textures.npc_petitioner) {
+          const psp = new Sprite(textures.npc_petitioner);
+          psp.anchor.set(0.5, 0.96);
+          const sc = 58 / Math.max(1, textures.npc_petitioner.height);
+          psp.scale.set(sc, sc);
+          pc.addChild(psp);
+          (pc as unknown as { __petSprite?: Sprite }).__petSprite = psp;
+        } else if (textures.villager_walk_1 && textures.villager_walk_2) {
           const psp = new Sprite(textures.villager_walk_2);
           psp.anchor.set(0.5, 0.96);
           const sc = 56 / Math.max(1, textures.villager_walk_2.height);
-          psp.scale.set(-sc, sc); // Facing left toward the Keep
-          psp.tint = 0xf2d4de; // Royal herald tint
+          psp.scale.set(-sc, sc);
+          psp.tint = 0xf2d4de;
           pc.addChild(psp);
           (pc as unknown as { __petSprite?: Sprite }).__petSprite = psp;
-        } else {
-          const body = new Graphics();
-          body.poly([-9, -6, -7, -30, 7, -30, 9, -6]).fill({ color: 0x7a2b5e });
-          body.circle(0, -36, 6).fill({ color: 0xe8ba92 });
-          pc.addChild(body);
         }
 
         const scrollPin = createCalloutPin(0xf4cf6e, undefined, -76, 1.4, 'scroll');
@@ -1350,19 +1392,21 @@ export function IsometricEstate({
         shadow.ellipse(0, 2, 13, 6).fill({ color: 0x0e0a06, alpha: 0.35 });
         scCont.addChild(shadow);
 
-        if (textures.villager_walk_1 && textures.villager_walk_2) {
+        if (textures.npc_settler) {
+          const ssp = new Sprite(textures.npc_settler);
+          ssp.anchor.set(0.5, 0.96);
+          const sc = 58 / Math.max(1, textures.npc_settler.height);
+          ssp.scale.set(sc, sc);
+          scCont.addChild(ssp);
+          (scCont as unknown as { __settlerSprite?: Sprite }).__settlerSprite = ssp;
+        } else if (textures.villager_walk_1 && textures.villager_walk_2) {
           const ssp = new Sprite(textures.villager_walk_2);
           ssp.anchor.set(0.5, 0.96);
           const sc = 56 / Math.max(1, textures.villager_walk_2.height);
-          ssp.scale.set(sc, sc); // Facing right toward the Keep
-          ssp.tint = 0xd2f2d8; // Forest-green traveler cloak tint
+          ssp.scale.set(sc, sc);
+          ssp.tint = 0xd2f2d8;
           scCont.addChild(ssp);
           (scCont as unknown as { __settlerSprite?: Sprite }).__settlerSprite = ssp;
-        } else {
-          const body = new Graphics();
-          body.poly([-9, -6, -7, -30, 7, -30, 9, -6]).fill({ color: 0x3b7a48 });
-          body.circle(0, -36, 6).fill({ color: 0xe8ba92 });
-          scCont.addChild(body);
         }
 
         const settlerPin = createCalloutPin(0x6fd17d, undefined, -76, 3.1, 'settler');
@@ -1389,6 +1433,7 @@ export function IsometricEstate({
         cc.position.set(iso.x, iso.y);
         cc.zIndex = (cx + cy) * 10 + 4.5;
         cc.hitArea = new Polygon([0, -58, 46, -16, 42, 16, 0, 24, -42, 16, -46, -16]);
+        cc.addChild(createIsoGroundShadow(TILE_W * 0.42, TILE_H * 0.34, 8, 6, 0.9));
         if (textures.caravan_wagon) {
           const wsp = new Sprite(textures.caravan_wagon);
           wsp.anchor.set(0.5, 0.72);
@@ -1424,22 +1469,22 @@ export function IsometricEstate({
         wc.position.set(iso.x, iso.y);
         wc.zIndex = (wx + wy) * 10 + 4.8;
         wc.hitArea = new Polygon([0, -72, 42, -20, 36, 18, 0, 24, -36, 18, -42, -20]);
-        if (textures.villager_walk_1) {
-          for (const [ox, oy, tint] of [
-            [-14, 0, 0xd96658],
-            [14, 4, 0xc94f42],
-            [0, -8, 0x8f2c24],
-          ] as [number, number, number][]) {
-            const rsp = new Sprite(textures.villager_walk_1);
+        const banditTex = textures.npc_bandit ?? textures.villager_walk_1;
+        if (banditTex) {
+          for (const [ox, oy] of [
+            [-16, 0],
+            [16, 5],
+            [0, -9],
+          ] as [number, number][]) {
+            const rsp = new Sprite(banditTex);
             rsp.anchor.set(0.5, 0.96);
-            const sc = 52 / Math.max(1, textures.villager_walk_1.height);
-            rsp.scale.set(-sc, sc);
+            const sc = 56 / Math.max(1, banditTex.height);
+            rsp.scale.set(sc, sc);
             rsp.position.set(ox, oy);
-            rsp.tint = tint;
             wc.addChild(rsp);
           }
         }
-        wc.addChild(createCalloutPin(0xe05a4d, undefined, -82, 0.6, 'scroll'));
+        wc.addChild(createCalloutPin(0xe05a4d, undefined, -82, 0.6, 'raid'));
         wc.eventMode = movingRef.current || placingItemRef.current ? 'none' : 'static';
         wc.cursor = 'pointer';
         wc.on('pointertap', (e) => {
@@ -1504,25 +1549,11 @@ export function IsometricEstate({
         -TILE_W * 0.44, hTop * 0.45,
       ]);
 
-      // Soft multi-layered feathered earth/snow foundation blend + ambient occlusion under the building
-      // Makes the building sit naturally IN the terrain instead of looking pasted on top!
-      const groundBlend = new Graphics();
-      const earthColor =
-        season === 'winter' ? 0x99aebf : season === 'autumn' ? 0x7c6238 : 0x6b6a3b;
-      for (let layer = 5; layer >= 1; layer--) {
-        const t = layer / 5;
-        groundBlend
-          .ellipse(0, 8, TILE_W * (0.46 + t * 0.24), TILE_H * (0.38 + t * 0.22))
-          .fill({ color: earthColor, alpha: 0.055 * (1.2 - t) });
-      }
-      // Tight soft contact AO strictly underneath walls
-      for (let layer = 3; layer >= 1; layer--) {
-        const t = layer / 3;
-        groundBlend
-          .ellipse(2, 6, TILE_W * (0.34 + t * 0.1), TILE_H * (0.28 + t * 0.08))
-          .fill({ color: 0x140e08, alpha: 0.09 });
-      }
-      container.addChild(groundBlend);
+      // Crisp directional sun-cast ground shadow + soft contact AO under every building (anchors building without baked ground!)
+      const levelShadowBoost = b.construction ? 1 : 1 + (b.level - 1) * 0.04;
+      const shRx = (b.type === 'keep' ? TILE_W * 0.58 : TILE_W * 0.5) * levelShadowBoost;
+      const shRy = (b.type === 'keep' ? TILE_H * 0.54 : TILE_H * 0.46) * levelShadowBoost;
+      container.addChild(createIsoGroundShadow(shRx, shRy, 11, 8, 1.15));
 
       const texKey = getBuildingTextureKey(b, season);
       const hasRealWinterArt = texKey.endsWith('_winter');
@@ -1654,16 +1685,34 @@ export function IsometricEstate({
           watchtower: '/assets/sprites/watchtower.png',
           watchtower_winter: '/assets/sprites/watchtower_winter.png',
           coop: '/assets/sprites/coop.png',
+          coop_winter: '/assets/sprites/coop_winter.png',
           apiary: '/assets/sprites/apiary.png',
+          apiary_winter: '/assets/sprites/apiary_winter.png',
           pasture: '/assets/sprites/pasture.png',
+          pasture_winter: '/assets/sprites/pasture_winter.png',
           orchard: '/assets/sprites/orchard.png',
+          orchard_winter: '/assets/sprites/orchard_winter.png',
           vineyard: '/assets/sprites/vineyard.png',
+          vineyard_winter: '/assets/sprites/vineyard_winter.png',
           tree: '/assets/sprites/tree.png',
+          tree_spring: '/assets/sprites/tree_spring.png',
+          tree_autumn: '/assets/sprites/tree_autumn.png',
+          tree_winter: '/assets/sprites/tree_winter.png',
           rock: '/assets/sprites/rock.png',
+          rock_winter: '/assets/sprites/rock_winter.png',
           berry_bush: '/assets/sprites/berry_bush.png',
+          berry_bush_spring: '/assets/sprites/berry_bush_spring.png',
+          berry_bush_autumn: '/assets/sprites/berry_bush_autumn.png',
+          berry_bush_winter: '/assets/sprites/berry_bush_winter.png',
           caravan_wagon: '/assets/sprites/caravan_wagon.png',
           villager_walk_1: '/assets/sprites/villager_walk_1.png',
           villager_walk_2: '/assets/sprites/villager_walk_2.png',
+          npc_petitioner: '/assets/sprites/npc_petitioner.png',
+          npc_settler: '/assets/sprites/npc_settler.png',
+          npc_bandit: '/assets/sprites/npc_bandit.png',
+          pin_scroll: '/assets/icons/pin_scroll.png',
+          pin_settler: '/assets/icons/pin_settler.png',
+          pin_raid: '/assets/icons/pin_raid.png',
           scaffolding: '/assets/sprites/scaffolding.png',
           plot_empty: '/assets/sprites/plot_empty.png',
           plot_growing: '/assets/sprites/plot_growing.png',
@@ -1673,12 +1722,16 @@ export function IsometricEstate({
           plot_ready_turnip: '/assets/sprites/plot_ready_turnip.png',
           plot_ready_carrot: '/assets/sprites/plot_ready_carrot.png',
           plot_ready_barley: '/assets/sprites/plot_ready_barley.png',
+          plot_ready_rye: '/assets/sprites/plot_ready_rye.png',
           plot_ready_garlic: '/assets/sprites/plot_ready_garlic.png',
           plot_ready_pumpkin: '/assets/sprites/plot_ready_pumpkin.png',
           plot_ready_flax: '/assets/sprites/plot_ready_flax.png',
+          plot_ready_woad: '/assets/sprites/plot_ready_woad.png',
           plot_ready_hops: '/assets/sprites/plot_ready_hops.png',
           plot_ready_lavender: '/assets/sprites/plot_ready_lavender.png',
+          plot_ready_sage: '/assets/sprites/plot_ready_sage.png',
           plot_ready_saffron: '/assets/sprites/plot_ready_saffron.png',
+          plot_ready_chamomile: '/assets/sprites/plot_ready_chamomile.png',
           tool_axe: '/assets/icons/tool_axe.png',
           tool_pickaxe: '/assets/icons/tool_pickaxe.png',
           tool_hoe: '/assets/icons/tool_hoe.png',
@@ -1914,14 +1967,22 @@ export function IsometricEstate({
               const iso = pushOutsideBuildings(rawIso.x, rawIso.y, st.buildings);
               petitionerWalk.container.position.set(iso.x, iso.y);
               petitionerWalk.container.zIndex = (petitionerWalk.gx + petitionerWalk.gy) * 10 + 4.5;
-              if (psp && textures.villager_walk_1 && textures.villager_walk_2) {
-                psp.texture =
-                  Math.floor(elapsedTotal * 5.2) % 2 === 0
-                    ? textures.villager_walk_1
-                    : textures.villager_walk_2;
+              if (psp) {
+                if (textures.npc_petitioner) {
+                  psp.rotation = Math.sin(elapsedTotal * 7.5) * 0.045;
+                } else if (textures.villager_walk_1 && textures.villager_walk_2) {
+                  psp.texture =
+                    Math.floor(elapsedTotal * 5.2) % 2 === 0
+                      ? textures.villager_walk_1
+                      : textures.villager_walk_2;
+                }
               }
-            } else if (psp && textures.villager_walk_2) {
-              psp.texture = textures.villager_walk_2;
+            } else if (psp) {
+              if (textures.npc_petitioner) {
+                psp.rotation = 0;
+              } else if (textures.villager_walk_2) {
+                psp.texture = textures.villager_walk_2;
+              }
             }
             if (petitionerWalk.scrollBadge) {
               petitionerWalk.scrollBadge.position.y = Math.sin(elapsedTotal * 3.2) * 3;
@@ -1942,14 +2003,22 @@ export function IsometricEstate({
               const iso = pushOutsideBuildings(rawIso.x, rawIso.y, st.buildings);
               settlerWalk.container.position.set(iso.x, iso.y);
               settlerWalk.container.zIndex = (settlerWalk.gx + settlerWalk.gy) * 10 + 4.4;
-              if (ssp && textures.villager_walk_1 && textures.villager_walk_2) {
-                ssp.texture =
-                  Math.floor(elapsedTotal * 5.0) % 2 === 0
-                    ? textures.villager_walk_1
-                    : textures.villager_walk_2;
+              if (ssp) {
+                if (textures.npc_settler) {
+                  ssp.rotation = Math.sin(elapsedTotal * 7.2) * 0.045;
+                } else if (textures.villager_walk_1 && textures.villager_walk_2) {
+                  ssp.texture =
+                    Math.floor(elapsedTotal * 5.0) % 2 === 0
+                      ? textures.villager_walk_1
+                      : textures.villager_walk_2;
+                }
               }
-            } else if (ssp && textures.villager_walk_2) {
-              ssp.texture = textures.villager_walk_2;
+            } else if (ssp) {
+              if (textures.npc_settler) {
+                ssp.rotation = 0;
+              } else if (textures.villager_walk_2) {
+                ssp.texture = textures.villager_walk_2;
+              }
             }
           }
 

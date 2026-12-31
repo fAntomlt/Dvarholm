@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { sfx } from './audio/sfx';
+import { ArmyModal } from './components/ArmyModal';
 import { BuildMenu, type PlacingItem } from './components/BuildMenu';
 import { CaravanModal } from './components/CaravanModal';
 import { DelvesModal } from './components/DelvesModal';
@@ -155,10 +156,12 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [buildMenuOpen, setBuildMenuOpen] = useState(false);
   const [forgeOpen, setForgeOpen] = useState(false);
+  const [forgeTargetBuildId, setForgeTargetBuildId] = useState<string | null>(null);
   const [courtOpen, setCourtOpen] = useState(false);
   const [wildsOpen, setWildsOpen] = useState(false);
   const [delvesOpen, setDelvesOpen] = useState(false);
   const [worldOpen, setWorldOpen] = useState(false);
+  const [armyOpen, setArmyOpen] = useState(false);
   const [worldInitialView, setWorldInitialView] = useState<'map' | 'delves' | 'war' | 'reports'>('map');
   const [petitionOpen, setPetitionOpen] = useState(false);
   const [settlerOpen, setSettlerOpen] = useState(false);
@@ -433,6 +436,7 @@ export function App() {
     wildsOpen ||
     delvesOpen ||
     worldOpen ||
+    armyOpen ||
     petitionOpen ||
     settlerOpen ||
     caravanOpen ||
@@ -815,6 +819,17 @@ export function App() {
                       e.target.value = '';
                     }}
                   />
+                  <button
+                    className="parchment-btn gold"
+                    onClick={() => {
+                      sfx.playFanfare();
+                      dispatch({ type: 'GRANT_TEST_RESOURCES', amount: 9999 });
+                      setSettingsOpen(false);
+                      showToast('+9,999 of all materials added!', '/assets/icons/res_gold.png', 'gold');
+                    }}
+                  >
+                    <Plus size={14} /> +9,999 All Materials (Test)
+                  </button>
                   <button
                     className="parchment-btn"
                     onClick={() => {
@@ -1202,8 +1217,11 @@ export function App() {
                         <button
                           className="icon-btn"
                           style={{ height: 26, fontSize: 11, flex: 1 }}
-                          onClick={() => setForgeOpen(true)}
-                          title="Open Master's Forge to craft Reinforced Beams"
+                          onClick={() => {
+                            setForgeTargetBuildId(entry.id);
+                            setForgeOpen(true);
+                          }}
+                          title={`Open Master's Forge to craft Reinforced Beams for ${entry.name}`}
                         >
                           <img
                             src="/assets/icons/ui_forge.png"
@@ -1418,8 +1436,43 @@ export function App() {
                     </div>
                   </>
                 ) : (
-                  <div style={{ fontSize: 12, fontWeight: 700, color: '#8a4c14' }}>
-                    Under construction...
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#8a4c14' }}>
+                      Under construction ({formatCountdown(selectedBuilding.construction.endsAt - now)})
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      {(state.storedBeams ?? 0) > 0 && (
+                        <button
+                          className="parchment-btn"
+                          style={{ flex: 1, fontSize: 11 }}
+                          onClick={() => {
+                            sfx.playAnvilStrike(1, true);
+                            dispatch({
+                              type: 'USE_STORED_BEAM',
+                              buildingId: selectedBuilding.id,
+                              now: Date.now(),
+                            });
+                            notify({
+                              title: 'Applied Stockpiled Beam (-60s)',
+                              icon: '/assets/icons/bp_beams.png',
+                              tone: 'good',
+                            });
+                          }}
+                        >
+                          Use Beam ({state.storedBeams})
+                        </button>
+                      )}
+                      <button
+                        className="parchment-btn gold"
+                        style={{ flex: 1, fontSize: 11 }}
+                        onClick={() => {
+                          setForgeTargetBuildId(selectedBuilding.id);
+                          setForgeOpen(true);
+                        }}
+                      >
+                        <Hammer size={12} /> Forge Beams
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1883,7 +1936,7 @@ export function App() {
           {/* BOTTOM CARVED-TIMBER GAME DOCK */}
           <nav className="hud-dock">
             <button
-              className={`dock-slot ${!forgeOpen && !buildMenuOpen && !courtOpen && !wildsOpen && !delvesOpen && !worldOpen ? 'active' : ''}`}
+              className={`dock-slot ${!forgeOpen && !buildMenuOpen && !courtOpen && !wildsOpen && !delvesOpen && !worldOpen && !armyOpen ? 'active' : ''}`}
               title="Homeland Estate"
               onClick={() => {
                 setForgeOpen(false);
@@ -1892,6 +1945,7 @@ export function App() {
                 setWildsOpen(false);
                 setDelvesOpen(false);
                 setWorldOpen(false);
+                setArmyOpen(false);
               }}
             >
               <img src="/assets/icons/ui_estate.png" alt="Estate" />
@@ -1907,6 +1961,7 @@ export function App() {
                 setWildsOpen(false);
                 setDelvesOpen(false);
                 setWorldOpen(false);
+                setArmyOpen(false);
                 setInspectedStat(null);
                 clearSelection();
                 setBuildMenuOpen((o) => !o);
@@ -1924,7 +1979,9 @@ export function App() {
                 setWildsOpen(false);
                 setDelvesOpen(false);
                 setWorldOpen(false);
+                setArmyOpen(false);
                 setInspectedStat(null);
+                setForgeTargetBuildId(null);
                 setForgeOpen((o) => !o);
               }}
             >
@@ -1940,6 +1997,7 @@ export function App() {
                 setWildsOpen(false);
                 setDelvesOpen(false);
                 setWorldOpen(false);
+                setArmyOpen(false);
                 setInspectedStat(null);
                 setUnclaimedCrafted(0);
                 setCourtOpen((o) => !o);
@@ -1962,6 +2020,7 @@ export function App() {
                 setCourtOpen(false);
                 setDelvesOpen(false);
                 setWorldOpen(false);
+                setArmyOpen(false);
                 setInspectedStat(null);
                 setWildsOpen((o) => !o);
               }}
@@ -1978,6 +2037,7 @@ export function App() {
                 setCourtOpen(false);
                 setWildsOpen(false);
                 setWorldOpen(false);
+                setArmyOpen(false);
                 setInspectedStat(null);
                 setDelvesOpen((o) => !o);
               }}
@@ -1993,6 +2053,7 @@ export function App() {
                 setCourtOpen(false);
                 setWildsOpen(false);
                 setDelvesOpen(false);
+                setArmyOpen(false);
                 setInspectedStat(null);
                 setWorldInitialView('map');
                 setWorldOpen((o) => !o);
@@ -2009,11 +2070,23 @@ export function App() {
               )}
             </button>
             <button
-              className="dock-slot locked"
-              title="Great Hall & Royal Compendium (Phase 4)"
-              onClick={() => showToast('Phase 4: Great Hall, Companions & Codex')}
+              className={`dock-slot ${armyOpen ? 'active' : ''}`}
+              title="Royal Barracks, 6-Class Army, Training Grounds & Infirmary"
+              onClick={() => {
+                setBuildMenuOpen(false);
+                setForgeOpen(false);
+                setCourtOpen(false);
+                setWildsOpen(false);
+                setDelvesOpen(false);
+                setWorldOpen(false);
+                setInspectedStat(null);
+                setArmyOpen((o) => !o);
+              }}
             >
-              <img src="/assets/icons/ui_codex.png" alt="Codex" />
+              <img src="/assets/icons/ui_war.png" alt="Army & Barracks" />
+              {((state.army?.recruitQueue?.length ?? 0) > 0 || state.army?.tierResearch) && (
+                <span className="dock-dot-active" title="Troops training" />
+              )}
             </button>
           </nav>
 
@@ -2277,6 +2350,7 @@ export function App() {
           {forgeOpen && (
             <MastersForge
               state={state}
+              initialTargetBuildId={forgeTargetBuildId}
               onCompleteForge={(bp, score, quench, targetBuildingId) => {
                 dispatch({
                   type: 'COMPLETE_FORGE',
@@ -2456,6 +2530,40 @@ export function App() {
               }}
               onDismissRaidReport={() => dispatch({ type: 'DISMISS_RAID_REPORT' })}
               onClose={() => setWorldOpen(false)}
+            />
+          )}
+
+          {/* Milestone 1: Royal Barracks, 6-Class × 5-Tier Army, Training Grounds & Infirmary */}
+          {armyOpen && (
+            <ArmyModal
+              state={state}
+              now={now}
+              onRecruit={(soldierClass, tier, count) => {
+                dispatch({ type: 'RECRUIT_SOLDIERS', soldierClass, tier, count, now: Date.now() });
+                notify({
+                  title: `Recruiting ×${count} Tier ${tier} ${soldierClass}`,
+                  icon: '/assets/icons/ui_war.png',
+                  tone: 'gold',
+                });
+              }}
+              onStartResearch={(soldierClass) => {
+                dispatch({ type: 'START_SOLDIER_RESEARCH', soldierClass, now: Date.now() });
+                notify({
+                  title: `Soldier Tier Research Started`,
+                  subtitle: `Training Grounds drilling ${soldierClass}`,
+                  icon: '/assets/icons/ui_war.png',
+                  tone: 'epic',
+                });
+              }}
+              onHoldAttraction={() => {
+                dispatch({ type: 'HOLD_ARMY_ATTRACTION', now: Date.now() });
+                showToast('Garrison Games held! (+18% Army Morale)', '/assets/icons/ui_war.png', 'good');
+              }}
+              onTreatWounded={() => {
+                dispatch({ type: 'TREAT_WOUNDED_SOLDIERS', now: Date.now() });
+                showToast('Field Infirmary treated wounded soldiers!', '/assets/icons/res_herbs.png', 'good');
+              }}
+              onClose={() => setArmyOpen(false)}
             />
           )}
         </>
