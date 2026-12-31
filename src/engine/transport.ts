@@ -2,6 +2,9 @@ import {
   applyCommand,
   createInitialState,
   generateCaravanOffers,
+  generateExpeditionOffers,
+  generateRecruitCandidate,
+  getHeroMaxHp,
   getMaxWorkersForBuilding,
 } from './simulation';
 import type { GameCommand, RealmState } from './types';
@@ -50,15 +53,51 @@ function migrateState(parsed: RealmState): RealmState {
         defId: 'sir_aldous',
         level: 1,
         xp: 0,
+        hp: 140,
+        maxHp: 140,
         equipment: {},
         titles: ['Sworn Defender'],
       },
     ];
+  } else {
+    parsed.heroes = parsed.heroes.map((h) => {
+      const maxHp = getHeroMaxHp(h);
+      return { ...h, maxHp, hp: typeof h.hp === 'number' ? Math.min(maxHp, h.hp) : maxHp };
+    });
   }
-  parsed.expeditions = Array.isArray(parsed.expeditions) ? parsed.expeditions : [];
+  const avgLv =
+    parsed.heroes.reduce((s, h) => s + (h.level ?? 1), 0) / Math.max(1, parsed.heroes.length);
+  parsed.recruitPool = Array.isArray(parsed.recruitPool)
+    ? parsed.recruitPool
+    : [generateRecruitCandidate(Date.now(), avgLv)];
+  parsed.expeditions = Array.isArray(parsed.expeditions)
+    ? parsed.expeditions.map((j) => ({
+        ...j,
+        name: j.name ?? 'Frontier Expedition',
+        biome: j.biome ?? 'forest',
+        xPct: typeof j.xPct === 'number' ? j.xPct : 25,
+        yPct: typeof j.yPct === 'number' ? j.yPct : 30,
+        minPower: typeof j.minPower === 'number' ? j.minPower : 30,
+        rewards: j.rewards ?? { wood: 25, gold: 20 },
+        xpReward: typeof j.xpReward === 'number' ? j.xpReward : 40,
+      }))
+    : [];
+  const activeBiomes = new Set(parsed.expeditions.map((j) => j.biome));
+  const rawOffers =
+    Array.isArray(parsed.availableExpeditions) && parsed.availableExpeditions.length > 0
+      ? parsed.availableExpeditions
+      : generateExpeditionOffers(Date.now(), avgLv, 4);
+  parsed.availableExpeditions = rawOffers.filter((o) => !activeBiomes.has(o.biome));
+  parsed.storedBeams = parsed.storedBeams ?? 0;
+  parsed.nextExpeditionSpawnAt = parsed.nextExpeditionSpawnAt ?? Date.now() + 18 * 60_000;
+  parsed.availableDelveIds = Array.isArray(parsed.availableDelveIds)
+    ? parsed.availableDelveIds
+    : ['pine_den', 'sunken_mine'];
+  parsed.nextDelveSpawnAt = parsed.nextDelveSpawnAt ?? Date.now() + 30 * 60_000;
   parsed.pendingRaids = Array.isArray(parsed.pendingRaids) ? parsed.pendingRaids : [];
-  parsed.nextRaidAt = parsed.nextRaidAt ?? Date.now() + 18 * 60_000;
+  parsed.nextRaidAt = parsed.nextRaidAt ?? Date.now() + 48 * 60_000;
   parsed.lastRaidReport = parsed.lastRaidReport ?? null;
+  parsed.raidHistory = Array.isArray(parsed.raidHistory) ? parsed.raidHistory : [];
   parsed.nextPetitionerAt = parsed.nextPetitionerAt ?? Date.now() + 12 * 60_000;
   parsed.nextCaravanAt = parsed.nextCaravanAt ?? Date.now() + 20 * 60_000;
   if (parsed.activeSettler === undefined) {

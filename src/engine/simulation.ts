@@ -16,8 +16,12 @@ import type {
   ArtisanalKey,
   BuildingInstance,
   CaravanOffer,
+  ExpeditionBiome,
+  ExpeditionOffer,
   ForgeQuality,
+  ForgedItem,
   GameCommand,
+  HeroCandidate,
   HeroInstance,
   OfflineSummary,
   RaidLogEntry,
@@ -39,6 +43,125 @@ const BANDIT_CLANS = [
   'Ashvale Reavers',
   'Ironjaw Outlaws',
 ];
+const RECRUIT_NAMES = [
+  'Garrick',
+  'Freya',
+  'Rowan',
+  'Soren',
+  'Astrid',
+  'Kael',
+  'Sigrid',
+  'Oswin',
+  'Tove',
+  'Halvard',
+];
+
+export function generateExpeditionOffers(seed: number, avgHeroLv = 1, count = 4): ExpeditionOffer[] {
+  let s = Math.abs(Math.floor(seed)) || 4242;
+  const nextRand = () => {
+    s = (s * 1664525 + 1013904223) % 4294967296;
+    return s / 4294967296;
+  };
+  const pick = <T,>(arr: T[]): T => arr[Math.floor(nextRand() * arr.length)];
+  const randInt = (min: number, max: number) => min + Math.floor(nextRand() * (max - min + 1));
+
+  const templates: Array<{
+    biome: ExpeditionBiome;
+    names: string[];
+    xRange: [number, number];
+    yRange: [number, number];
+    durRange: [number, number];
+    buildRewards: (scale: number) => Partial<ResourceBag>;
+  }> = [
+    {
+      biome: 'forest',
+      names: ['Mistveil Pine Run', 'Alderbrook Timber Haul', 'Wolfwood Foraging', 'Deepglen Lumber Trek'],
+      xRange: [14, 34],
+      yRange: [20, 40],
+      durRange: [480, 720], // 8-12m
+      buildRewards: (sc) => ({
+        wood: Math.round(randInt(28, 42) * sc),
+        firewood: Math.round(randInt(16, 26) * sc),
+        gold: Math.round(randInt(14, 24) * sc),
+      }),
+    },
+    {
+      biome: 'crags',
+      names: ['Ironcrag Vein Survey', 'Highland Slate Quarry', 'Shatterpeak Ore Run', 'Granite Ridge Patrol'],
+      xRange: [64, 84],
+      yRange: [20, 40],
+      durRange: [900, 1320], // 15-22m
+      buildRewards: (sc) => ({
+        stone: Math.round(randInt(32, 48) * sc),
+        iron: Math.round(randInt(14, 24) * sc),
+        gold: Math.round(randInt(24, 38) * sc),
+      }),
+    },
+    {
+      biome: 'road',
+      names: ['Old Kingsroad Escort', 'Amber Pass Caravan Guard', 'Riverford Toll Patrol', 'Sunhill Spice Run'],
+      xRange: [18, 38],
+      yRange: [62, 82],
+      durRange: [1500, 2100], // 25-35m
+      buildRewards: (sc) => ({
+        gold: Math.round(randInt(54, 82) * sc),
+        herbs: Math.round(randInt(12, 20) * sc),
+        wood: Math.round(randInt(16, 26) * sc),
+      }),
+    },
+    {
+      biome: 'ruins',
+      names: ['Cinderpeak Reliquary', 'Ashen Keep Vault', 'Frostfang Barrow Dig', 'Sunken Barony Salvage'],
+      xRange: [64, 84],
+      yRange: [62, 82],
+      durRange: [2400, 3300], // 40-55m
+      buildRewards: (sc) => ({
+        gold: Math.round(randInt(85, 130) * sc),
+        iron: Math.round(randInt(22, 34) * sc),
+        stone: Math.round(randInt(26, 40) * sc),
+      }),
+    },
+  ];
+
+  const scale = 1 + Math.max(0, avgHeroLv - 1) * 0.22;
+  const offers: ExpeditionOffer[] = [];
+  for (let i = 0; i < count; i++) {
+    const tpl = templates[i % templates.length];
+    const dur = randInt(tpl.durRange[0], tpl.durRange[1]);
+    const minPow = Math.round((24 + i * 24) * (1 + Math.max(0, avgHeroLv - 1) * 0.25));
+    offers.push({
+      id: `offer-${tpl.biome}-${seed}-${i}`,
+      name: pick(tpl.names),
+      biome: tpl.biome,
+      xPct: randInt(tpl.xRange[0], tpl.xRange[1]),
+      yPct: randInt(tpl.yRange[0], tpl.yRange[1]),
+      durationSeconds: dur,
+      foodCost: Math.round((12 + i * 8) * (1 + Math.max(0, avgHeroLv - 1) * 0.12)),
+      minPower: minPow,
+      rewards: tpl.buildRewards(scale),
+      xpReward: Math.round((36 + i * 32) * scale),
+    });
+  }
+  return offers;
+}
+
+export function generateRecruitCandidate(seed: number, avgHeroLv = 1): HeroCandidate {
+  const defKeys = Object.keys(HERO_DEFS);
+  const s = Math.abs(Math.floor(seed)) || 77;
+  const defId = defKeys[s % defKeys.length];
+  const customName = RECRUIT_NAMES[(s * 7 + 3) % RECRUIT_NAMES.length];
+  const level = Math.max(1, Math.min(5, Math.floor(avgHeroLv)));
+  return {
+    id: `cand-${seed}`,
+    defId,
+    customName,
+    level,
+    cost: {
+      gold: Math.round(135 + (level - 1) * 45),
+      food: Math.round(45 + (level - 1) * 15),
+    },
+  };
+}
 
 /** Deterministic-friendly randomized Caravan stock (Gold-only supplies + raw materials!) */
 export function generateCaravanOffers(seed: number): CaravanOffer[] {
@@ -279,20 +402,29 @@ export function createInitialState(now: number = Date.now()): RealmState {
     fishingGear: { rodLevel: 1, worms: 4, lures: 0 },
     huntingGear: { bowLevel: 1, arrows: 5 },
     forgeXp: 0,
+    storedBeams: 0,
     heroes: [
       {
         id: 'hero-sir_aldous',
         defId: 'sir_aldous',
         level: 1,
         xp: 0,
+        hp: 140,
+        maxHp: 140,
         equipment: {},
         titles: ['Sworn Defender'],
       },
     ],
+    recruitPool: [generateRecruitCandidate(now, 1)],
     expeditions: [],
+    availableExpeditions: generateExpeditionOffers(now, 1, 4),
+    nextExpeditionSpawnAt: now + 18 * 60_000,
+    availableDelveIds: ['pine_den', 'sunken_mine'],
+    nextDelveSpawnAt: now + 30 * 60_000,
     pendingRaids: [],
-    nextRaidAt: now + 18 * 60_000,
+    nextRaidAt: now + 48 * 60_000,
     lastRaidReport: null,
+    raidHistory: [],
     stewardReturnBuffUntil: null,
     lastOfflineSummary: null,
   };
@@ -363,6 +495,16 @@ export function getHeroPower(hero: HeroInstance): number {
   return def.basePower + (hero.level - 1) * 10 + weaponPow + shieldPow + toolPow;
 }
 
+export function getHeroMaxHp(hero: HeroInstance): number {
+  const def = HERO_DEFS[hero.defId];
+  const shieldBonus = (hero.equipment?.shield?.power ?? 0) * 3;
+  return (def?.baseHp ?? 100) + (hero.level - 1) * 18 + shieldBonus;
+}
+
+export function getHeroDisplayName(hero: HeroInstance): string {
+  return hero.customName || HERO_DEFS[hero.defId]?.name || 'Champion';
+}
+
 export function getBusyHeroIds(state: RealmState): Set<string> {
   const busy = new Set<string>();
   for (const job of state.expeditions ?? []) {
@@ -373,7 +515,10 @@ export function getBusyHeroIds(state: RealmState): Set<string> {
   return busy;
 }
 
-export function getRealmDefensePower(state: RealmState): {
+export function getRealmDefensePower(
+  state: RealmState,
+  defenderHeroIds?: string[],
+): {
   total: number;
   keepPower: number;
   towerPower: number;
@@ -391,9 +536,10 @@ export function getRealmDefensePower(state: RealmState): {
   const busy = getBusyHeroIds(state);
   let heroPower = 0;
   for (const h of state.heroes ?? []) {
-    if (!busy.has(h.id)) {
-      heroPower += getHeroPower(h);
-    }
+    if (busy.has(h.id)) continue;
+    if (defenderHeroIds !== undefined && !defenderHeroIds.includes(h.id)) continue;
+    const hpRatio = Math.max(0.25, (h.hp ?? getHeroMaxHp(h)) / Math.max(1, getHeroMaxHp(h)));
+    heroPower += Math.round(getHeroPower(h) * (0.55 + 0.45 * hpRatio));
   }
   return {
     total: keepPower + towerPower + heroPower,
@@ -407,6 +553,7 @@ function grantHeroXp(hero: HeroInstance, xpGain: number, badgeTitle?: string): H
   let level = hero.level;
   let xp = hero.xp + Math.max(0, Math.round(xpGain));
   let req = getHeroXpToNextLevel(level);
+  const oldMax = getHeroMaxHp(hero);
   while (xp >= req && level < 30) {
     xp -= req;
     level += 1;
@@ -416,7 +563,12 @@ function grantHeroXp(hero: HeroInstance, xpGain: number, badgeTitle?: string): H
   if (badgeTitle && !titles.includes(badgeTitle)) {
     titles.push(badgeTitle);
   }
-  return { ...hero, level, xp, titles };
+  const nextHero: HeroInstance = { ...hero, level, xp, titles };
+  const newMax = getHeroMaxHp(nextHero);
+  const curHp = hero.hp ?? oldMax;
+  nextHero.maxHp = newMax;
+  nextHero.hp = Math.min(newMax, curHp + Math.max(0, newMax - oldMax));
+  return nextHero;
 }
 
 function resolveRaidOutcome(
@@ -427,14 +579,53 @@ function resolveRaidOutcome(
   resources: ResourceBag;
   morale: number;
   heroes: HeroInstance[];
+  inventory: ForgedItem[];
+  recruitPool: HeroCandidate[];
   report: RaidLogEntry;
 } {
-  const def = getRealmDefensePower(state);
+  const def = getRealmDefensePower(state, raid.defenderHeroIds);
   const victory = def.total >= raid.strength;
   const nextResources = { ...state.resources };
   let nextMorale = state.morale;
-  let nextHeroes = state.heroes ?? [];
+  const nextInventory = [...(state.inventory ?? [])];
   const busy = getBusyHeroIds(state);
+  const fallenHeroes: string[] = [];
+  const survivingHeroes: HeroInstance[] = [];
+
+  for (const h of state.heroes ?? []) {
+    const isDefender =
+      !busy.has(h.id) &&
+      (raid.defenderHeroIds === undefined || raid.defenderHeroIds.includes(h.id));
+    if (!isDefender) {
+      survivingHeroes.push(h);
+      continue;
+    }
+    const maxHp = getHeroMaxHp(h);
+    const curHp = h.hp ?? maxHp;
+    // Healthy defenders survive victorious wars cleanly; wounded defenders or losing wars risk permanent death!
+    const dmgPct = victory ? 0.18 : 0.62;
+    const dmg = Math.round(maxHp * dmgPct);
+    const remHp = curHp - dmg;
+    if (remHp <= 0) {
+      fallenHeroes.push(getHeroDisplayName(h));
+      // Recover forged gear from fallen hero back into Armory Rack
+      for (const eq of Object.values(h.equipment ?? {})) {
+        if (eq) nextInventory.push(eq);
+      }
+    } else {
+      const updated = grantHeroXp({ ...h, hp: remHp, maxHp }, victory ? 35 : 14);
+      survivingHeroes.push(updated);
+    }
+  }
+
+  let nextRecruitPool = [...(state.recruitPool ?? [])];
+  if (fallenHeroes.length > 0 && nextRecruitPool.length < 3) {
+    const avgLv =
+      survivingHeroes.length > 0
+        ? survivingHeroes.reduce((s, h) => s + h.level, 0) / survivingHeroes.length
+        : 1;
+    nextRecruitPool.push(generateRecruitCandidate(now + fallenHeroes.length * 13, avgLv));
+  }
 
   if (victory) {
     const warBonus = state.banner === 'war' ? 1.25 : 1;
@@ -446,12 +637,13 @@ function resolveRaidOutcome(
     nextResources.gold += lootGained.gold ?? 0;
     nextResources.iron += lootGained.iron ?? 0;
     nextResources.wood += lootGained.wood ?? 0;
-    nextMorale = Math.min(100, nextMorale + 4);
-    nextHeroes = nextHeroes.map((h) => (busy.has(h.id) ? h : grantHeroXp(h, 30)));
+    nextMorale = Math.min(100, nextMorale + 5);
     return {
       resources: nextResources,
       morale: nextMorale,
-      heroes: nextHeroes,
+      heroes: survivingHeroes,
+      inventory: nextInventory,
+      recruitPool: nextRecruitPool,
       report: {
         id: raid.id,
         attackerName: raid.attackerName,
@@ -459,26 +651,28 @@ function resolveRaidOutcome(
         defensePower: def.total,
         raidStrength: raid.strength,
         lootGained,
+        fallenHeroes: fallenHeroes.length > 0 ? fallenHeroes : undefined,
         resolvedAt: now,
       },
     };
   }
 
-  // Defeat: Bandits pillage a capped 12% slice of Gold/Food/Wood (never wipes to 0)
+  // Defeat: Bandits pillage 16% of provisions/gold/wood & drop Morale
   const lootLost: Partial<ResourceBag> = {
-    gold: Math.min(Math.floor(nextResources.gold), Math.max(5, Math.round(nextResources.gold * 0.12))),
-    food: Math.min(Math.floor(nextResources.food), Math.max(5, Math.round(nextResources.food * 0.12))),
-    wood: Math.min(Math.floor(nextResources.wood), Math.max(5, Math.round(nextResources.wood * 0.12))),
+    gold: Math.min(Math.floor(nextResources.gold), Math.max(8, Math.round(nextResources.gold * 0.16))),
+    food: Math.min(Math.floor(nextResources.food), Math.max(8, Math.round(nextResources.food * 0.16))),
+    wood: Math.min(Math.floor(nextResources.wood), Math.max(8, Math.round(nextResources.wood * 0.16))),
   };
   nextResources.gold = Math.max(0, nextResources.gold - (lootLost.gold ?? 0));
   nextResources.food = Math.max(0, nextResources.food - (lootLost.food ?? 0));
   nextResources.wood = Math.max(0, nextResources.wood - (lootLost.wood ?? 0));
-  nextMorale = Math.max(35, nextMorale - 8);
-  nextHeroes = nextHeroes.map((h) => (busy.has(h.id) ? h : grantHeroXp(h, 12)));
+  nextMorale = Math.max(35, nextMorale - 10);
   return {
     resources: nextResources,
     morale: nextMorale,
-    heroes: nextHeroes,
+    heroes: survivingHeroes,
+    inventory: nextInventory,
+    recruitPool: nextRecruitPool,
     report: {
       id: raid.id,
       attackerName: raid.attackerName,
@@ -486,6 +680,7 @@ function resolveRaidOutcome(
       defensePower: def.total,
       raidStrength: raid.strength,
       lootLost,
+      fallenHeroes: fallenHeroes.length > 0 ? fallenHeroes : undefined,
       resolvedAt: now,
     },
   };
@@ -693,19 +888,13 @@ export function simulateElapsed(state: RealmState, now: number): RealmState {
     }
   }
 
-  // 3b. Complete finished Artisanal Crafting jobs
+  // 3b. Artisanal Crafting jobs stay in craftingQueue when finished until manually claimed in Kitchen!
   const nextArtisanal: Record<ArtisanalKey, number> = {
     bread: state.artisanal?.bread ?? 0,
     ale: state.artisanal?.ale ?? 0,
     salve: state.artisanal?.salve ?? 0,
   };
-  const remainingCrafting = (state.craftingQueue ?? []).filter((job) => {
-    if (now >= job.endsAt) {
-      nextArtisanal[job.recipeId] = (nextArtisanal[job.recipeId] ?? 0) + 1;
-      return false;
-    }
-    return true;
-  });
+  const remainingCrafting = [...(state.craftingQueue ?? [])];
 
   // 4. Passive resource production (scaled by level, assigned workers, synergy, hearth, morale)
   const nextResources: ResourceBag = { ...state.resources };
@@ -781,41 +970,83 @@ export function simulateElapsed(state: RealmState, now: number): RealmState {
     };
   }
 
-  // 6c. AI Bandit Raids (shared multiplayer-ready RaidPayload schema)
+  // 6c. AI Bandit War Lifecycle (unannounced random arrival -> approaching prep -> 45s live active fighting -> battle report)
   let nextRaids = [...(state.pendingRaids ?? [])];
-  let nextRaidAt = state.nextRaidAt ?? now + 22 * 60_000;
+  let nextRaidAt = state.nextRaidAt ?? now + 24 * 60_000;
   let nextLastRaidReport = state.lastRaidReport ?? null;
+  let nextRaidHistory = [...(state.raidHistory ?? [])];
   let nextHeroes = state.heroes ?? [];
+  let nextInventory = [...(state.inventory ?? [])];
+  let nextRecruitPool = [...(state.recruitPool ?? [])];
   const activeUnresolved = nextRaids.filter((r) => !r.resolved);
 
-  // Auto-resolve any raid whose arrival timer has elapsed
   if (activeUnresolved.length > 0) {
-    const resolvedRaids: RaidPayload[] = [];
+    const updatedRaids: RaidPayload[] = [];
     for (const raid of nextRaids) {
-      if (!raid.resolved && now >= raid.arrivesAt) {
+      if (raid.resolved) {
+        updatedRaids.push(raid);
+        continue;
+      }
+      const phase = raid.phase ?? 'approaching';
+      if (phase === 'approaching' && now >= raid.arrivesAt) {
+        const battleEndsAt = raid.arrivesAt + 45_000;
+        if (now >= battleEndsAt) {
+          // Offline time jumped past the 45s battle -> resolve cleanly
+          const tempState: RealmState = {
+            ...state,
+            resources: nextResources,
+            morale: nextMorale,
+            buildings: nextBuildings,
+            heroes: nextHeroes,
+            inventory: nextInventory,
+            recruitPool: nextRecruitPool,
+          };
+          const res = resolveRaidOutcome(tempState, raid, now);
+          Object.assign(nextResources, res.resources);
+          nextMorale = res.morale;
+          nextHeroes = res.heroes;
+          nextInventory = res.inventory;
+          nextRecruitPool = res.recruitPool;
+          nextLastRaidReport = res.report;
+          nextRaidHistory = [res.report, ...nextRaidHistory].slice(0, 12);
+          const randGapMin = 45 + (Math.floor(now / 1000) % 30); // unpredictable 45-74 min
+          nextRaidAt = now + randGapMin * 60_000;
+          updatedRaids.push({ ...raid, phase: 'fighting', battleEndsAt, resolved: true });
+        } else {
+          // Transition into active 45s fighting phase!
+          updatedRaids.push({ ...raid, phase: 'fighting', battleEndsAt });
+        }
+      } else if (phase === 'fighting' && raid.battleEndsAt && now >= raid.battleEndsAt) {
         const tempState: RealmState = {
           ...state,
           resources: nextResources,
           morale: nextMorale,
           buildings: nextBuildings,
           heroes: nextHeroes,
+          inventory: nextInventory,
+          recruitPool: nextRecruitPool,
         };
         const res = resolveRaidOutcome(tempState, raid, now);
         Object.assign(nextResources, res.resources);
         nextMorale = res.morale;
         nextHeroes = res.heroes;
+        nextInventory = res.inventory;
+        nextRecruitPool = res.recruitPool;
         nextLastRaidReport = res.report;
-        nextRaidAt = now + 26 * 60_000;
-        resolvedRaids.push({ ...raid, resolved: true });
+        nextRaidHistory = [res.report, ...nextRaidHistory].slice(0, 12);
+        const randGapMin = 45 + (Math.floor(now / 1000) % 30);
+        nextRaidAt = now + randGapMin * 60_000;
+        updatedRaids.push({ ...raid, resolved: true });
       } else {
-        resolvedRaids.push(raid);
+        updatedRaids.push(raid);
       }
     }
-    nextRaids = resolvedRaids.slice(-6);
+    nextRaids = updatedRaids.slice(-6);
   } else if (now >= nextRaidAt) {
     const keepLv = nextBuildings.find((b) => b.type === 'keep')?.level ?? 1;
     const baseStr = 26 + keepLv * 18 + Math.max(0, nextHeroes.length - 1) * 14;
     const bannerMult = state.banner === 'truce' ? 0.78 : 1.15;
+    const randGapMin = 45 + (Math.floor(now / 1000) % 30);
     nextRaids = [
       ...nextRaids.slice(-5),
       {
@@ -823,12 +1054,47 @@ export function simulateElapsed(state: RealmState, now: number): RealmState {
         attackerType: 'bandit',
         attackerName: BANDIT_CLANS[Math.floor(now / 1000) % BANDIT_CLANS.length],
         launchedAt: now,
-        arrivesAt: now + 5 * 60_000,
+        arrivesAt: now + 4 * 60_000, // 4 min prep & scouting window!
         strength: Math.round(baseStr * bannerMult),
         resolved: false,
+        phase: 'approaching',
+        scouted: false,
       },
     ];
-    nextRaidAt = now + 28 * 60_000;
+    nextRaidAt = now + randGapMin * 60_000;
+  }
+
+  // 6d. Rotating Randomized Expeditions: replenish 1 new contract every 18m in a FREE (non-overlapping!) biome
+  let nextAvailableExpeditions = [...(state.availableExpeditions ?? [])];
+  let nextExpeditionSpawnAt = state.nextExpeditionSpawnAt ?? now + 18 * 60_000;
+  const occupiedBiomes = new Set<string>([
+    ...nextAvailableExpeditions.map((o) => o.biome),
+    ...(state.expeditions ?? []).map((j) => j.biome),
+  ]);
+  const avgHeroLv =
+    nextHeroes.length > 0
+      ? nextHeroes.reduce((s, h) => s + h.level, 0) / nextHeroes.length
+      : 1;
+  if (occupiedBiomes.size < 4 && now >= nextExpeditionSpawnAt) {
+    const fresh = generateExpeditionOffers(now + nextAvailableExpeditions.length * 97, avgHeroLv, 4);
+    const pickNew = fresh.find((o) => !occupiedBiomes.has(o.biome));
+    if (pickNew) {
+      nextAvailableExpeditions.push(pickNew);
+    }
+    nextExpeditionSpawnAt = now + 18 * 60_000;
+  }
+
+  // 6e. Rare Frontier Delves / Boss Raids: max 2 active on board, replenish 1 every 30m!
+  let nextAvailableDelveIds = [...(state.availableDelveIds ?? ['pine_den', 'sunken_mine'])];
+  let nextDelveSpawnAt = state.nextDelveSpawnAt ?? now + 30 * 60_000;
+  if (nextAvailableDelveIds.length < 2 && now >= nextDelveSpawnAt) {
+    const allDelveIds = DELVE_DEFS.map((d) => d.id);
+    const missing = allDelveIds.filter((id) => !nextAvailableDelveIds.includes(id));
+    if (missing.length > 0) {
+      const pickIdx = Math.floor(now / 1000) % missing.length;
+      nextAvailableDelveIds.push(missing[pickIdx]);
+    }
+    nextDelveSpawnAt = now + 30 * 60_000;
   }
 
   // Record an offline summary only if the player was away >= 5 minutes
@@ -911,9 +1177,16 @@ export function simulateElapsed(state: RealmState, now: number): RealmState {
     activeCaravan: nextCaravan,
     nextCaravanAt,
     heroes: nextHeroes,
+    inventory: nextInventory,
+    recruitPool: nextRecruitPool,
+    availableExpeditions: nextAvailableExpeditions,
+    nextExpeditionSpawnAt,
+    availableDelveIds: nextAvailableDelveIds,
+    nextDelveSpawnAt,
     pendingRaids: nextRaids,
     nextRaidAt,
     lastRaidReport: nextLastRaidReport,
+    raidHistory: nextRaidHistory,
     naturalNodes: nextNodes,
     lastOfflineSummary: offlineSummary,
   };
@@ -1360,9 +1633,9 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
       const nextResources = deductCost(state.resources, bp.cost);
       const xpGain = Math.round(12 * mult);
 
-      // Reinforced Beams directly shave active construction time (or pay Gold if no build is active!)
+      // Reinforced Beams directly shave active construction time OR stock up into storedBeams (NEVER sold!)
       if (bp.category === 'beam') {
-        const shaveSec = Math.round((bp.baseShaveSeconds ?? 45) * mult);
+        const shaveSec = Math.round((bp.baseShaveSeconds ?? 60) * mult);
         const requestedTarget = command.targetBuildingId
           ? state.buildings.find(
               (b) => b.id === command.targetBuildingId && b.construction !== null,
@@ -1372,9 +1645,8 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
           requestedTarget?.id ?? state.buildings.find((b) => b.construction !== null)?.id;
         let nextState: RealmState = {
           ...state,
-          resources: targetId
-            ? nextResources
-            : { ...nextResources, gold: nextResources.gold + Math.round(bp.baseGold * mult) },
+          resources: nextResources,
+          storedBeams: targetId ? (state.storedBeams ?? 0) : (state.storedBeams ?? 0) + 1,
           forgeXp: (state.forgeXp ?? 0) + xpGain,
         };
         if (targetId) {
@@ -1395,6 +1667,7 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
         blueprintId: bp.id,
         name: bp.name,
         category: bp.category,
+        allowedRoles: bp.allowedRoles,
         quality,
         quench: command.quench,
         power: Math.round(bp.basePower * mult * quenchPowerBonus),
@@ -1841,13 +2114,15 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
       const def = HERO_DEFS[command.heroDefId];
       if (!def) return state;
       const current = state.heroes ?? [];
-      if (current.some((h) => h.defId === def.id)) return state;
+      if (current.some((h) => h.defId === def.id && !h.customName)) return state;
       if (!canAfford(state.resources, def.recruitCost)) return state;
       const newHero: HeroInstance = {
         id: `hero-${def.id}`,
         defId: def.id,
         level: 1,
         xp: 0,
+        hp: def.baseHp,
+        maxHp: def.baseHp,
         equipment: {},
         titles: [def.title],
       };
@@ -1858,23 +2133,113 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
       };
     }
 
+    case 'RECRUIT_CANDIDATE': {
+      const pool = state.recruitPool ?? [];
+      const cand = pool.find((c) => c.id === command.candidateId);
+      if (!cand) return state;
+      if ((state.heroes ?? []).length >= 6) return state;
+      if (!canAfford(state.resources, cand.cost)) return state;
+      const def = HERO_DEFS[cand.defId];
+      if (!def) return state;
+      const maxHp = def.baseHp + (cand.level - 1) * 18;
+      const newHero: HeroInstance = {
+        id: `hero-${cand.id}`,
+        defId: cand.defId,
+        customName: cand.customName,
+        level: cand.level,
+        xp: 0,
+        hp: maxHp,
+        maxHp,
+        equipment: {},
+        titles: [def.title],
+      };
+      return {
+        ...state,
+        resources: deductCost(state.resources, cand.cost),
+        heroes: [...(state.heroes ?? []), newHero],
+        recruitPool: pool.filter((c) => c.id !== cand.id),
+      };
+    }
+
+    case 'HEAL_HERO': {
+      const hero = (state.heroes ?? []).find((h) => h.id === command.heroId);
+      if (!hero) return state;
+      const maxHp = getHeroMaxHp(hero);
+      const curHp = hero.hp ?? maxHp;
+      if (curHp >= maxHp) return state;
+      const salves = state.artisanal?.salve ?? 0;
+      if (salves > 0) {
+        return {
+          ...state,
+          artisanal: { ...state.artisanal, salve: salves - 1 },
+          heroes: state.heroes.map((h) => (h.id === hero.id ? { ...h, hp: maxHp, maxHp } : h)),
+        };
+      }
+      const healCost: Partial<ResourceBag> = { herbs: 6, food: 12 };
+      if (!canAfford(state.resources, healCost)) return state;
+      return {
+        ...state,
+        resources: deductCost(state.resources, healCost),
+        heroes: state.heroes.map((h) => (h.id === hero.id ? { ...h, hp: maxHp, maxHp } : h)),
+      };
+    }
+
+    case 'USE_STORED_BEAM': {
+      const beams = state.storedBeams ?? 0;
+      if (beams <= 0) return state;
+      const target = state.buildings.find((b) => b.id === command.buildingId && b.construction !== null);
+      if (!target) return state;
+      const spentState: RealmState = { ...state, storedBeams: beams - 1 };
+      return applyCommand(spentState, {
+        type: 'FORGE_SPEEDUP',
+        buildingId: target.id,
+        secondsShaved: 60,
+        now: command.now,
+      });
+    }
+
+    case 'CLAIM_CRAFT_ARTISANAL': {
+      const queue = state.craftingQueue ?? [];
+      const job = queue.find((j) => j.id === command.jobId);
+      if (!job || command.now < job.endsAt) return state;
+      const curArt = state.artisanal ?? { bread: 0, ale: 0, salve: 0 };
+      return {
+        ...state,
+        artisanal: {
+          ...curArt,
+          [job.recipeId]: (curArt[job.recipeId] ?? 0) + 1,
+        },
+        craftingQueue: queue.filter((j) => j.id !== job.id),
+      };
+    }
+
     case 'EQUIP_ITEM': {
       const busy = getBusyHeroIds(state);
       if (busy.has(command.heroId)) return state;
       const hero = (state.heroes ?? []).find((h) => h.id === command.heroId);
       const item = (state.inventory ?? []).find((i) => i.id === command.itemId);
       if (!hero || !item) return state;
+      const heroDef = HERO_DEFS[hero.defId];
+      if (
+        item.allowedRoles &&
+        item.allowedRoles.length > 0 &&
+        heroDef &&
+        !item.allowedRoles.includes(heroDef.role)
+      ) {
+        return state;
+      }
       const prevEquipped = hero.equipment[item.category];
       const nextInventory = state.inventory.filter((i) => i.id !== item.id);
       if (prevEquipped) nextInventory.push(prevEquipped);
       return {
         ...state,
         inventory: nextInventory,
-        heroes: state.heroes.map((h) =>
-          h.id === hero.id
-            ? { ...h, equipment: { ...h.equipment, [item.category]: item } }
-            : h,
-        ),
+        heroes: state.heroes.map((h) => {
+          if (h.id !== hero.id) return h;
+          const updated = { ...h, equipment: { ...h.equipment, [item.category]: item } };
+          const nextMax = getHeroMaxHp(updated);
+          return { ...updated, maxHp: nextMax, hp: Math.min(nextMax, h.hp ?? nextMax) };
+        }),
       };
     }
 
@@ -1889,34 +2254,51 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
       return {
         ...state,
         inventory: [...(state.inventory ?? []), equipped],
-        heroes: state.heroes.map((h) => (h.id === hero.id ? { ...h, equipment: nextEq } : h)),
+        heroes: state.heroes.map((h) => {
+          if (h.id !== hero.id) return h;
+          const updated = { ...h, equipment: nextEq };
+          const nextMax = getHeroMaxHp(updated);
+          return { ...updated, maxHp: nextMax, hp: Math.min(nextMax, h.hp ?? nextMax) };
+        }),
       };
     }
 
     case 'START_DELVE': {
       const delve = DELVE_DEFS.find((d) => d.id === command.delveId);
       if (!delve) return state;
-      if ((state.nextDelveAt ?? 0) > command.now) return state;
+      const avail = state.availableDelveIds ?? DELVE_DEFS.map((d) => d.id);
+      if (!avail.includes(delve.id)) return state;
       if (state.resources.food < delve.foodCost) return state;
       const busy = getBusyHeroIds(state);
-      const homeHeroes = (state.heroes ?? []).filter((h) => !busy.has(h.id));
-      if (homeHeroes.length === 0) return state;
+      const chosenIds = Array.from(new Set(command.heroIds ?? [])).slice(0, 4);
+      const chosen = (state.heroes ?? []).filter(
+        (h) =>
+          chosenIds.includes(h.id) &&
+          !busy.has(h.id) &&
+          (h.cooldownUntil ?? 0) <= command.now &&
+          (h.hp ?? getHeroMaxHp(h)) > 0,
+      );
+      if (chosen.length === 0 || chosen.length !== chosenIds.length) return state;
+      const cdUntil = command.now + delve.cooldownSeconds * 1000;
       return {
         ...state,
         resources: {
           ...state.resources,
           food: Math.max(0, state.resources.food - delve.foodCost),
         },
-        nextDelveAt: command.now + delve.cooldownSeconds * 1000,
+        availableDelveIds: avail.filter((id) => id !== delve.id),
+        nextDelveSpawnAt: command.now + 30 * 60_000,
+        heroes: state.heroes.map((h) =>
+          chosenIds.includes(h.id) ? { ...h, cooldownUntil: cdUntil } : h,
+        ),
       };
     }
 
     case 'COMPLETE_DELVE': {
       const delve = DELVE_DEFS.find((d) => d.id === command.delveId);
       if (!delve) return state;
-      const busy = getBusyHeroIds(state);
-      const homeHeroes = (state.heroes ?? []).filter((h) => !busy.has(h.id));
-      if (homeHeroes.length === 0) return state;
+      const chosenIds = Array.from(new Set(command.heroIds ?? []));
+      if (chosenIds.length === 0) return state;
 
       const nextResources: ResourceBag = { ...state.resources };
       if (command.victory) {
@@ -1927,9 +2309,20 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
         }
       }
       const xpAward = command.victory ? delve.xpReward : Math.round(delve.xpReward * 0.25);
-      const nextHeroes = (state.heroes ?? []).map((h) =>
-        busy.has(h.id) ? h : grantHeroXp(h, xpAward, command.victory ? delve.badgeTitle : undefined),
+      const hpRatio = Math.max(
+        0.12,
+        Math.min(1, command.hpRemainingRatio ?? (command.victory ? 0.72 : 0.25)),
       );
+      const nextHeroes = (state.heroes ?? []).map((h) => {
+        if (!chosenIds.includes(h.id)) return h;
+        const maxHp = getHeroMaxHp(h);
+        const nextHp = Math.max(10, Math.round(maxHp * hpRatio));
+        return grantHeroXp(
+          { ...h, hp: nextHp, maxHp },
+          xpAward,
+          command.victory ? delve.badgeTitle : undefined,
+        );
+      });
       return {
         ...state,
         resources: nextResources,
@@ -1938,52 +2331,84 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
     }
 
     case 'START_EXPEDITION': {
-      const region = EXPEDITION_REGIONS.find((r) => r.id === command.regionId);
-      if (!region) return state;
-      if (state.resources.food < region.foodCost) return state;
+      const offers = state.availableExpeditions ?? [];
+      const offer = offers.find((o) => o.id === command.regionId);
+      const fallbackRegion = EXPEDITION_REGIONS.find((r) => r.id === command.regionId);
+      const target = offer ?? (fallbackRegion
+        ? {
+            id: fallbackRegion.id,
+            name: fallbackRegion.name,
+            biome: 'forest' as ExpeditionBiome,
+            xPct: fallbackRegion.xPct,
+            yPct: fallbackRegion.yPct,
+            durationSeconds: fallbackRegion.durationSeconds,
+            foodCost: fallbackRegion.foodCost,
+            minPower: fallbackRegion.minPower,
+            rewards: fallbackRegion.rewards,
+            xpReward: fallbackRegion.xpReward,
+          }
+        : null);
+      if (!target) return state;
+      if (state.resources.food < target.foodCost) return state;
       const uniqueIds = Array.from(new Set(command.heroIds)).slice(0, 2);
       if (uniqueIds.length === 0) return state;
       const busy = getBusyHeroIds(state);
       const chosen = (state.heroes ?? []).filter(
-        (h) => uniqueIds.includes(h.id) && !busy.has(h.id),
+        (h) =>
+          uniqueIds.includes(h.id) &&
+          !busy.has(h.id) &&
+          (h.cooldownUntil ?? 0) <= command.now &&
+          (h.hp ?? getHeroMaxHp(h)) > 0,
       );
       if (chosen.length !== uniqueIds.length) return state;
       const totalPower = chosen.reduce((sum, h) => sum + getHeroPower(h), 0);
-      if (totalPower < region.minPower) return state;
+      if (totalPower < target.minPower) return state;
 
       const job = {
-        id: `exp-${region.id}-${command.now}`,
-        regionId: region.id,
+        id: `exp-${target.id}-${command.now}`,
+        regionId: target.id,
+        name: target.name,
+        biome: target.biome,
+        xPct: target.xPct,
+        yPct: target.yPct,
+        minPower: target.minPower,
+        rewards: target.rewards,
+        xpReward: target.xpReward,
         heroIds: uniqueIds,
         startedAt: command.now,
-        endsAt: command.now + region.durationSeconds * 1000,
+        endsAt: command.now + target.durationSeconds * 1000,
         claimed: false,
       };
       return {
         ...state,
-        resources: { ...state.resources, food: state.resources.food - region.foodCost },
+        resources: { ...state.resources, food: state.resources.food - target.foodCost },
         expeditions: [...(state.expeditions ?? []), job],
+        availableExpeditions: offers.filter((o) => o.id !== target.id),
+        nextExpeditionSpawnAt: command.now + 18 * 60_000,
       };
     }
 
     case 'CLAIM_EXPEDITION': {
       const job = (state.expeditions ?? []).find((j) => j.id === command.jobId);
       if (!job || job.claimed || command.now < job.endsAt) return state;
-      const region = EXPEDITION_REGIONS.find((r) => r.id === job.regionId);
-      if (!region) return state;
       const party = (state.heroes ?? []).filter((h) => job.heroIds.includes(h.id));
       const partyPower = party.reduce((sum, h) => sum + getHeroPower(h), 0);
-      const bonusMult = partyPower >= region.minPower * 1.4 ? 1.15 : 1.0;
+      const bonusMult = partyPower >= job.minPower * 1.4 ? 1.15 : 1.0;
 
       const nextResources = { ...state.resources };
-      for (const [k, v] of Object.entries(region.rewards)) {
+      for (const [k, v] of Object.entries(job.rewards)) {
         if (v !== undefined) {
           nextResources[k as ResourceKey] += Math.round(v * bonusMult);
         }
       }
-      const nextHeroes = (state.heroes ?? []).map((h) =>
-        job.heroIds.includes(h.id) ? grantHeroXp(h, region.xpReward) : h,
-      );
+      const restUntil = command.now + 12 * 60_000; // 12m post-expedition rest cooldown
+      const nextHeroes = (state.heroes ?? []).map((h) => {
+        if (!job.heroIds.includes(h.id)) return h;
+        const maxHp = getHeroMaxHp(h);
+        const curHp = h.hp ?? maxHp;
+        const nextHp = Math.max(10, curHp - Math.round(maxHp * 0.14));
+        return grantHeroXp({ ...h, hp: nextHp, maxHp, cooldownUntil: restUntil }, job.xpReward);
+      });
       return {
         ...state,
         resources: nextResources,
@@ -1992,20 +2417,58 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
       };
     }
 
+    case 'SCOUT_RAID': {
+      const raid = (state.pendingRaids ?? []).find((r) => r.id === command.raidId && !r.resolved);
+      if (!raid || raid.scouted) return state;
+      const scoutCost: Partial<ResourceBag> = { gold: 15, food: 5 };
+      if (!canAfford(state.resources, scoutCost)) return state;
+      return {
+        ...state,
+        resources: deductCost(state.resources, scoutCost),
+        pendingRaids: state.pendingRaids.map((r) =>
+          r.id === raid.id ? { ...r, scouted: true } : r,
+        ),
+      };
+    }
+
+    case 'ENGAGE_RAID': {
+      const raid = (state.pendingRaids ?? []).find(
+        (r) => r.id === command.raidId && !r.resolved && (r.phase ?? 'approaching') === 'approaching',
+      );
+      if (!raid) return state;
+      return {
+        ...state,
+        pendingRaids: state.pendingRaids.map((r) =>
+          r.id === raid.id
+            ? {
+                ...r,
+                phase: 'fighting',
+                defenderHeroIds: command.heroIds,
+                battleEndsAt: command.now + 45_000,
+              }
+            : r,
+        ),
+      };
+    }
+
     case 'RESOLVE_RAID': {
       const raid = (state.pendingRaids ?? []).find((r) => r.id === command.raidId && !r.resolved);
       if (!raid) return state;
       const res = resolveRaidOutcome(state, raid, command.now);
+      const randGapMin = 45 + (Math.floor(command.now / 1000) % 30);
       return {
         ...state,
         resources: res.resources,
         morale: res.morale,
         heroes: res.heroes,
+        inventory: res.inventory,
+        recruitPool: res.recruitPool,
         lastRaidReport: res.report,
+        raidHistory: [res.report, ...(state.raidHistory ?? [])].slice(0, 12),
         pendingRaids: state.pendingRaids.map((r) =>
           r.id === raid.id ? { ...r, resolved: true } : r,
         ),
-        nextRaidAt: command.now + 26 * 60_000,
+        nextRaidAt: command.now + randGapMin * 60_000,
       };
     }
 

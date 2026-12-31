@@ -210,10 +210,14 @@ describe('Dvarholm Simulation Core', () => {
     let state = createInitialState(t0);
     state = { ...state, resources: { ...state.resources, food: 120, herbs: 30, gold: 150 } };
 
-    // Artisanal crafting takes real time and finishes via offline tick
+    // Artisanal crafting takes real time and waits in queue until manually claimed in Kitchen!
     state = applyCommand(state, { type: 'START_CRAFT_ARTISANAL', recipeId: 'ale', now: t0 });
     expect(state.craftingQueue.length).toBe(1);
     state = simulateElapsed(state, t0 + 360_000);
+    expect(state.craftingQueue.length).toBe(1);
+    expect(state.artisanal.ale).toBe(0);
+    const aleJob = state.craftingQueue[0];
+    state = applyCommand(state, { type: 'CLAIM_CRAFT_ARTISANAL', jobId: aleJob.id, now: t0 + 360_000 });
     expect(state.craftingQueue.length).toBe(0);
     expect(state.artisanal.ale).toBe(1);
 
@@ -353,18 +357,43 @@ describe('Dvarholm Simulation Core', () => {
     expect(state.inventory.length).toBe(0);
     expect(getHeroPower(state.heroes[0])).toBeGreaterThan(aldousBefore);
 
-    // Start & complete a Frontier Delve -> deducts food upfront, enforces cooldown, awards loot & hero XP + title
+    // Start & complete a rare Frontier Delve with chosen squad -> removes delve from board, applies per-hero cooldown, persistent HP, & loot
     const foodBeforeDelve = state.resources.food;
     const goldBeforeDelve = state.resources.gold;
-    state = applyCommand(state, { type: 'START_DELVE', delveId: 'pine_den', now: t0 });
-    expect(state.resources.food).toBe(foodBeforeDelve - 18);
-    expect(state.nextDelveAt).toBeGreaterThan(t0);
-    // Cooldown prevents spamming another delve right away
-    const spamAttempt = applyCommand(state, { type: 'START_DELVE', delveId: 'pine_den', now: t0 + 10_000 });
+    expect(state.availableDelveIds).toContain('pine_den');
+    state = applyCommand(state, {
+      type: 'START_DELVE',
+      delveId: 'pine_den',
+      heroIds: ['hero-sir_aldous'],
+      now: t0,
+    });
+    expect(state.resources.food).toBe(foodBeforeDelve - 22);
+    expect(state.availableDelveIds).not.toContain('pine_den');
+    expect(state.heroes[0].cooldownUntil).toBeGreaterThan(t0);
+    // Sir Aldous is resting, so sending him again is blocked — but Brynja is STILL free!
+    const spamAttempt = applyCommand(state, {
+      type: 'START_DELVE',
+      delveId: 'pine_den',
+      heroIds: ['hero-sir_aldous'],
+      now: t0 + 10_000,
+    });
     expect(spamAttempt.resources.food).toBe(state.resources.food);
-    state = applyCommand(state, { type: 'COMPLETE_DELVE', delveId: 'pine_den', victory: true, now: t0 + 10_000 });
+    state = applyCommand(state, {
+      type: 'COMPLETE_DELVE',
+      delveId: 'pine_den',
+      heroIds: ['hero-sir_aldous'],
+      victory: true,
+      hpRemainingRatio: 0.6,
+      now: t0 + 10_000,
+    });
     expect(state.resources.gold).toBeGreaterThan(goldBeforeDelve);
     expect(state.heroes[0].titles).toContain('Wolfbane');
+    expect(state.heroes[0].hp).toBeLessThan(state.heroes[0].maxHp);
+
+    // Healing hero restores full HP
+    state = { ...state, resources: { ...state.resources, herbs: 20, food: 120 } };
+    state = applyCommand(state, { type: 'HEAL_HERO', heroId: 'hero-sir_aldous' });
+    expect(state.heroes[0].hp).toBe(state.heroes[0].maxHp);
 
     // Place & finish a Border Watchtower -> boosts Realm Defense Power
     const defBefore = getRealmDefensePower(state).total;
@@ -378,34 +407,43 @@ describe('Dvarholm Simulation Core', () => {
     state = simulateElapsed(state, t0 + 200_000);
     expect(getRealmDefensePower(state).total).toBeGreaterThan(defBefore);
 
-    // Dispatch & claim a timed World Map Expedition
+    // Dispatch & claim a randomized rotating World Map Expedition -> offer disappears & hero rests after claim
+    const firstOffer = state.availableExpeditions![0];
+    const offersCountBefore = state.availableExpeditions!.length;
     state = applyCommand(state, {
       type: 'START_EXPEDITION',
-      regionId: 'timber_ridge',
+      regionId: firstOffer.id,
       heroIds: ['hero-brynja_tracker'],
       now: t0 + 200_000,
     });
     expect(state.expeditions.length).toBe(1);
+    expect(state.availableExpeditions!.length).toBe(offersCountBefore - 1);
     const expJob = state.expeditions[0];
-    const woodBeforeExp = state.resources.wood;
     state = applyCommand(state, {
       type: 'CLAIM_EXPEDITION',
       jobId: expJob.id,
       now: expJob.endsAt + 1000,
     });
     expect(state.expeditions.length).toBe(0);
-    expect(state.resources.wood).toBeGreaterThan(woodBeforeExp);
+    const brynjaAfter = state.heroes.find((h) => h.id === 'hero-brynja_tracker')!;
+    expect(brynjaAfter.cooldownUntil).toBeGreaterThan(expJob.endsAt);
 
-    // Bandit Raid spawns after nextRaidAt and resolves cleanly via RESOLVE_RAID
+    // Bandit War spawns unannounced, can be Scouted (15g + 5f), Engaged (45s active battle), and logged in raidHistory!
     const raidedState = simulateElapsed(state, state.nextRaidAt + 1000);
-    const activeRaid = raidedState.pendingRaids.find((r) => !r.resolved);
+    const activeRaid = raidedState.pendingRaids.find((r) => !r.resolved)!;
     expect(activeRaid).toBeDefined();
-    const afterRaid = applyCommand(raidedState, {
-      type: 'RESOLVE_RAID',
-      raidId: activeRaid!.id,
-      now: raidedState.lastTickAt,
+    expect(activeRaid.scouted).toBe(false);
+    const scoutedState = applyCommand(raidedState, { type: 'SCOUT_RAID', raidId: activeRaid.id });
+    expect(scoutedState.pendingRaids.find((r) => r.id === activeRaid.id)!.scouted).toBe(true);
+    const fightingState = applyCommand(scoutedState, {
+      type: 'ENGAGE_RAID',
+      raidId: activeRaid.id,
+      now: scoutedState.lastTickAt,
     });
-    expect(afterRaid.lastRaidReport).not.toBeNull();
-    expect(afterRaid.lastRaidReport!.victory).toBe(true);
+    const fightingRaid = fightingState.pendingRaids.find((r) => r.id === activeRaid.id)!;
+    expect(fightingRaid.phase).toBe('fighting');
+    const afterWar = simulateElapsed(fightingState, (fightingRaid.battleEndsAt ?? 0) + 1000);
+    expect(afterWar.lastRaidReport).not.toBeNull();
+    expect(afterWar.raidHistory!.length).toBeGreaterThan(0);
   });
 });

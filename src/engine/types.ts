@@ -73,6 +73,10 @@ export interface RaidPayload {
   arrivesAt: number;
   strength: number;
   resolved: boolean;
+  phase?: 'approaching' | 'fighting';
+  battleEndsAt?: number;
+  scouted?: boolean;
+  defenderHeroIds?: string[];
 }
 
 export interface NaturalNode {
@@ -86,12 +90,14 @@ export interface NaturalNode {
 
 export type ForgeQuality = 'rough' | 'solid' | 'fine' | 'masterwork' | 'mythic';
 export type QuenchType = 'water' | 'oil';
+export type HeroRole = 'Vanguard' | 'Ranger' | 'Berserker' | 'Herbalist';
 
 export interface ForgedItem {
   id: string;
   blueprintId: string;
   name: string;
   category: 'weapon' | 'shield' | 'tool';
+  allowedRoles?: HeroRole[];
   quality: ForgeQuality;
   quench: QuenchType;
   power: number;
@@ -166,15 +172,49 @@ export type GearSlot = 'weapon' | 'shield' | 'tool';
 export interface HeroInstance {
   id: string;
   defId: string;
+  customName?: string;
   level: number;
   xp: number;
+  hp: number;
+  maxHp: number;
+  cooldownUntil?: number;
   equipment: Partial<Record<GearSlot, ForgedItem>>;
   titles: string[];
+}
+
+export interface HeroCandidate {
+  id: string;
+  defId: string;
+  customName: string;
+  level: number;
+  cost: Partial<ResourceBag>;
+}
+
+export type ExpeditionBiome = 'forest' | 'crags' | 'road' | 'ruins';
+
+export interface ExpeditionOffer {
+  id: string;
+  name: string;
+  biome: ExpeditionBiome;
+  xPct: number;
+  yPct: number;
+  durationSeconds: number;
+  foodCost: number;
+  minPower: number;
+  rewards: Partial<ResourceBag>;
+  xpReward: number;
 }
 
 export interface ExpeditionJob {
   id: string;
   regionId: string;
+  name: string;
+  biome: ExpeditionBiome;
+  xPct: number;
+  yPct: number;
+  minPower: number;
+  rewards: Partial<ResourceBag>;
+  xpReward: number;
   heroIds: string[];
   startedAt: number;
   endsAt: number;
@@ -189,6 +229,7 @@ export interface RaidLogEntry {
   raidStrength: number;
   lootGained?: Partial<ResourceBag>;
   lootLost?: Partial<ResourceBag>;
+  fallenHeroes?: string[];
   resolvedAt: number;
 }
 
@@ -222,12 +263,19 @@ export interface RealmState {
   fishingGear: FishingGear;
   huntingGear: HuntingGear;
   forgeXp: number;
+  storedBeams?: number;
   heroes: HeroInstance[];
+  recruitPool?: HeroCandidate[];
   expeditions: ExpeditionJob[];
+  availableExpeditions?: ExpeditionOffer[];
+  nextExpeditionSpawnAt?: number;
+  availableDelveIds?: string[];
+  nextDelveSpawnAt?: number;
   nextDelveAt?: number;
   pendingRaids: RaidPayload[];
   nextRaidAt: number;
   lastRaidReport: RaidLogEntry | null;
+  raidHistory?: RaidLogEntry[];
   stewardReturnBuffUntil: number | null;
   lastOfflineSummary: OfflineSummary | null;
 }
@@ -273,6 +321,8 @@ export type GameCommand =
   | { type: 'COLLECT_HUSBANDRY'; unitId: string; now: number }
   | { type: 'HEAL_VILLAGERS' }
   | { type: 'START_CRAFT_ARTISANAL'; recipeId: ArtisanalKey; now: number }
+  | { type: 'CLAIM_CRAFT_ARTISANAL'; jobId: string; now: number }
+  | { type: 'USE_STORED_BEAM'; buildingId: string; now: number }
   | { type: 'HAGGLE_SELL'; kind: 'forged' | 'artisanal'; id: string; multiplier: number }
   | {
       type: 'RESOLVE_COURT_OUTCOME';
@@ -306,11 +356,22 @@ export type GameCommand =
   | { type: 'DISMISS_OFFLINE_SUMMARY' }
   | { type: 'TOGGLE_BANNER' }
   | { type: 'RECRUIT_HERO'; heroDefId: string }
+  | { type: 'RECRUIT_CANDIDATE'; candidateId: string }
+  | { type: 'HEAL_HERO'; heroId: string }
   | { type: 'EQUIP_ITEM'; heroId: string; itemId: string }
   | { type: 'UNEQUIP_ITEM'; heroId: string; slot: GearSlot }
-  | { type: 'START_DELVE'; delveId: string; now: number }
-  | { type: 'COMPLETE_DELVE'; delveId: string; victory: boolean; now: number }
+  | { type: 'START_DELVE'; delveId: string; heroIds: string[]; now: number }
+  | {
+      type: 'COMPLETE_DELVE';
+      delveId: string;
+      heroIds: string[];
+      victory: boolean;
+      hpRemainingRatio?: number;
+      now: number;
+    }
   | { type: 'START_EXPEDITION'; regionId: string; heroIds: string[]; now: number }
   | { type: 'CLAIM_EXPEDITION'; jobId: string; now: number }
+  | { type: 'SCOUT_RAID'; raidId: string }
+  | { type: 'ENGAGE_RAID'; raidId: string; heroIds?: string[]; now: number }
   | { type: 'RESOLVE_RAID'; raidId: string; now: number }
   | { type: 'DISMISS_RAID_REPORT' };
