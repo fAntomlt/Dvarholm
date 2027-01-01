@@ -26,6 +26,15 @@ import { sfx } from './audio/sfx';
 import { ArmyModal } from './components/ArmyModal';
 import { BuildMenu, type PlacingItem } from './components/BuildMenu';
 import { CaravanModal } from './components/CaravanModal';
+import { CityTransferPanel } from './components/CityTransferPanel';
+import { ConquestModal } from './components/ConquestModal';
+import { IncomingBigWarModal } from './components/IncomingBigWarModal';
+import { RuinsPanel } from './components/RuinsPanel';
+import { SiegeWarPanel } from './components/SiegeWarPanel';
+import { WarChronicleView } from './components/WarChronicleView';
+import { getTotalWoundedSoldiers } from './engine/army';
+import { createEnemySiegeCitySnapshot, createRuinsCitySnapshot } from './engine/conquest';
+import type { ConquestWarReport } from './engine/types';
 import { DelvesModal } from './components/DelvesModal';
 import {
   GameNotifications,
@@ -162,6 +171,33 @@ export function App() {
   const [delvesOpen, setDelvesOpen] = useState(false);
   const [worldOpen, setWorldOpen] = useState(false);
   const [armyOpen, setArmyOpen] = useState(false);
+  const [conquestOpen, setConquestOpen] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [bigWarModalOpen, setBigWarModalOpen] = useState(false);
+  const [siegeView, setSiegeView] = useState<{ territoryId: string; isAttacking: boolean } | null>(null);
+  const [ruinsViewId, setRuinsViewId] = useState<string | null>(null);
+  const [warResultReport, setWarResultReport] = useState<ConquestWarReport | null>(null);
+  const lastSeenReportIdRef = useRef<string | null>(state.conquest?.warReports?.[0]?.id ?? null);
+
+  // Detect newly completed Conquest/Big War report -> auto-exit siege view & pop centered Chronicle modal!
+  useEffect(() => {
+    const newest = state.conquest?.warReports?.[0];
+    if (newest && newest.id !== lastSeenReportIdRef.current) {
+      lastSeenReportIdRef.current = newest.id;
+      setSiegeView(null);
+      setWarResultReport(newest);
+    }
+  }, [state.conquest?.warReports]);
+
+  // If currently viewing ruins and clearing finishes -> automatically close ruins view & enter the cleared city!
+  useEffect(() => {
+    if (!ruinsViewId || !state.conquest) return;
+    const t = state.conquest.territories.find((x) => x.id === ruinsViewId);
+    if (t && t.status === 'owned') {
+      setRuinsViewId(null);
+      dispatch({ type: 'SWITCH_CITY', territoryId: t.id });
+    }
+  }, [ruinsViewId, state.conquest?.territories]);
   const [worldInitialView, setWorldInitialView] = useState<'map' | 'delves' | 'war' | 'reports'>('map');
   const [petitionOpen, setPetitionOpen] = useState(false);
   const [settlerOpen, setSettlerOpen] = useState(false);
@@ -437,25 +473,94 @@ export function App() {
     delvesOpen ||
     worldOpen ||
     armyOpen ||
+    conquestOpen ||
+    transferOpen ||
+    bigWarModalOpen ||
+    Boolean(warResultReport) ||
     petitionOpen ||
     settlerOpen ||
     caravanOpen ||
     settingsOpen;
 
+  const siegeTerritory = siegeView && state.conquest
+    ? state.conquest.territories.find((t) => t.id === siegeView.territoryId) ?? null
+    : null;
+  const ruinsTerritory = ruinsViewId && state.conquest
+    ? state.conquest.territories.find((t) => t.id === ruinsViewId) ?? null
+    : null;
+  const estateViewState = (() => {
+    if (ruinsViewId && ruinsTerritory) {
+      const snap = createRuinsCitySnapshot(ruinsTerritory);
+      return {
+        ...state,
+        buildings: snap.buildings,
+        plots: snap.plots,
+        naturalNodes: snap.naturalNodes,
+        husbandry: snap.husbandry,
+        hearth: snap.hearth,
+        population: snap.population,
+        sickVillagers: 0,
+        army: snap.army,
+        activePetitioner: null,
+        activeSettler: null,
+        activeCaravan: null,
+        pendingRaids: [],
+      };
+    }
+    if (!siegeView || !siegeTerritory) return state;
+    if (siegeView.isAttacking) {
+      const snap = createEnemySiegeCitySnapshot(siegeTerritory);
+      return {
+        ...state,
+        buildings: snap.buildings,
+        plots: snap.plots,
+        naturalNodes: snap.naturalNodes,
+        husbandry: snap.husbandry,
+        hearth: snap.hearth,
+        population: snap.population,
+        sickVillagers: 0,
+        army: snap.army,
+        activePetitioner: null,
+        activeSettler: null,
+        activeCaravan: null,
+        pendingRaids: [],
+      };
+    }
+    const defCity = state.conquest?.cities[siegeView.territoryId];
+    if (!defCity) return state;
+    return {
+      ...state,
+      buildings: defCity.buildings,
+      plots: defCity.plots,
+      naturalNodes: defCity.naturalNodes,
+      husbandry: defCity.husbandry,
+      hearth: defCity.hearth,
+      population: defCity.population,
+      sickVillagers: defCity.sickVillagers,
+      army: defCity.army,
+      activePetitioner: null,
+      activeSettler: null,
+      activeCaravan: null,
+      pendingRaids: [],
+    };
+  })();
+
   return (
     <div className="game-shell">
       <IsometricEstate
-        state={state}
+        state={estateViewState}
         now={now}
-        selectedBuildingId={selectedBuildingId}
-        selectedPlotId={selectedPlotId}
-        selectedHusbandryId={selectedHusbandryId}
-        selectedNodeId={selectedNodeId}
-        movingEntity={movingEntity}
-        placingItem={placingItem}
+        selectedBuildingId={siegeView || ruinsViewId ? null : selectedBuildingId}
+        selectedPlotId={siegeView || ruinsViewId ? null : selectedPlotId}
+        selectedHusbandryId={siegeView || ruinsViewId ? null : selectedHusbandryId}
+        selectedNodeId={siegeView || ruinsViewId ? null : selectedNodeId}
+        movingEntity={siegeView || ruinsViewId ? null : movingEntity}
+        placingItem={siegeView || ruinsViewId ? null : placingItem}
         dayPhase={dayPhase}
         effects={effects}
         paused={anyModalOpen}
+        battleMode={Boolean(siegeView)}
+        ruinsMode={Boolean(ruinsViewId)}
         onSelectBuilding={(id) => {
           setMovingEntity(null);
           setInspectedStat(null);
@@ -1072,7 +1177,7 @@ export function App() {
 
           {/* RIGHT SIDE — Live Timers, Ready Harvests, Crafting & Visitors Strip */}
           <aside className="hud-right">
-            {(activeBuilds.length > 0 ||
+            {!siegeView && !ruinsViewId && (activeBuilds.length > 0 ||
               activeCrafting.length > 0 ||
               growingPlots.length > 0 ||
               totalReadyHarvests > 0 ||
@@ -1080,8 +1185,35 @@ export function App() {
               state.activeSettler ||
               state.activeCaravan ||
               (state.expeditions ?? []).length > 0 ||
-              (state.pendingRaids ?? []).some((r) => !r.resolved)) && (
+              (state.pendingRaids ?? []).some((r) => !r.resolved) ||
+              Boolean(state.conquest?.activeBigWar)) && (
               <div className="queue-strip">
+                {/* Milestone 2: Active Defensive Big War Alert */}
+                {state.conquest?.activeBigWar && (
+                  <button
+                    className="queue-ready-btn raid"
+                    onClick={() => {
+                      setConquestOpen(false);
+                      setTransferOpen(false);
+                      setBigWarModalOpen(true);
+                    }}
+                  >
+                    <img src="/assets/icons/ui_war.png" alt="" />
+                    <span>
+                      {state.conquest.activeBigWar.phase === 'warning'
+                        ? `BIG WAR: ${state.conquest.cities[state.conquest.activeBigWar.targetCityId]?.name ?? 'City'}`
+                        : `SIEGE: ${state.conquest.cities[state.conquest.activeBigWar.targetCityId]?.name ?? 'City'}`}
+                    </span>
+                    <span className="queue-ready-tag">
+                      {formatCountdown(
+                        (state.conquest.activeBigWar.phase === 'warning'
+                          ? state.conquest.activeBigWar.warningEndsAt
+                          : state.conquest.activeBigWar.battleEndsAt) - now,
+                      )}
+                    </span>
+                  </button>
+                )}
+
                 {/* Incoming or Active Bandit War Warning */}
                 {(state.pendingRaids ?? [])
                   .filter((r) => !r.resolved)
@@ -1295,7 +1427,7 @@ export function App() {
 
             {/* RIGHT SIDE — Object Status Inspectors (right below Active Queue, where they belong!) */}
             {/* Building Inspector */}
-            {selectedBuilding && (
+            {!siegeView && !ruinsViewId && selectedBuilding && (
               <div className="parchment-panel">
                 <div className="parchment-head">
                   <span className="parchment-title">
@@ -1367,7 +1499,37 @@ export function App() {
                   </div>
                 </div>
 
-                {!selectedBuilding.construction ? (
+                {selectedBuilding.damaged ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#a6261d' }}>
+                      {selectedBuilding.repairJob
+                        ? `Restoring (${formatCountdown(selectedBuilding.repairJob.endsAt - now)})`
+                        : 'Damaged in Big War — production halted!'}
+                    </div>
+                    {!selectedBuilding.repairJob && (
+                      <button
+                        className="parchment-btn gold"
+                        style={{ width: '100%' }}
+                        onClick={() => {
+                          sfx.playAnvilStrike(1, true);
+                          dispatch({
+                            type: 'START_BUILDING_REPAIR',
+                            buildingId: selectedBuilding.id,
+                            now: Date.now(),
+                          });
+                          notify({
+                            title: `Restoring ${BUILDINGS[selectedBuilding.type].name}`,
+                            subtitle: 'Villagers reassigned to repair structure',
+                            icon: '/assets/icons/ui_build.png',
+                            tone: 'gold',
+                          });
+                        }}
+                      >
+                        <Hammer size={13} /> Restore Building ({Math.min(3, Math.max(1, selectedBuilding.level))} Villagers)
+                      </button>
+                    )}
+                  </div>
+                ) : !selectedBuilding.construction ? (
                   <>
                     <div className="cost-row">
                       {Object.entries(
@@ -1936,7 +2098,7 @@ export function App() {
           {/* BOTTOM CARVED-TIMBER GAME DOCK */}
           <nav className="hud-dock">
             <button
-              className={`dock-slot ${!forgeOpen && !buildMenuOpen && !courtOpen && !wildsOpen && !delvesOpen && !worldOpen && !armyOpen ? 'active' : ''}`}
+              className={`dock-slot ${!forgeOpen && !buildMenuOpen && !courtOpen && !wildsOpen && !delvesOpen && !worldOpen && !armyOpen && !conquestOpen ? 'active' : ''}`}
               title="Homeland Estate"
               onClick={() => {
                 setForgeOpen(false);
@@ -1946,10 +2108,15 @@ export function App() {
                 setDelvesOpen(false);
                 setWorldOpen(false);
                 setArmyOpen(false);
+                setConquestOpen(false);
               }}
             >
               <img src="/assets/icons/ui_estate.png" alt="Estate" />
-              {totalReadyHarvests > 0 && <span className="dock-badge">{totalReadyHarvests}</span>}
+              {totalReadyHarvests > 0 ? (
+                <span className="dock-badge" title="Ready harvests">{totalReadyHarvests}</span>
+              ) : (!state.hearth.lit || state.hearth.fuel < 25 || state.sickVillagers > 0 || state.buildings.some((b) => b.damaged)) && (
+                <span className="dock-badge" title="Estate needs attention">!</span>
+              )}
             </button>
 
             <button
@@ -1962,12 +2129,16 @@ export function App() {
                 setDelvesOpen(false);
                 setWorldOpen(false);
                 setArmyOpen(false);
+                setConquestOpen(false);
                 setInspectedStat(null);
                 clearSelection();
                 setBuildMenuOpen((o) => !o);
               }}
             >
               <img src="/assets/icons/ui_build.png" alt="Build" />
+              {activeBuilds.length > 0 && (
+                <span className="dock-dot-active" title="Construction in progress" />
+              )}
             </button>
 
             <button
@@ -1980,12 +2151,18 @@ export function App() {
                 setDelvesOpen(false);
                 setWorldOpen(false);
                 setArmyOpen(false);
+                setConquestOpen(false);
                 setInspectedStat(null);
                 setForgeTargetBuildId(null);
                 setForgeOpen((o) => !o);
               }}
             >
               <img src="/assets/icons/ui_forge.png" alt="Forge" />
+              {(state.storedBeams ?? 0) > 0 && activeBuilds.length > 0 && (
+                <span className="dock-badge" title="Stockpiled beams ready to speed up builds">
+                  {state.storedBeams}
+                </span>
+              )}
             </button>
 
             <button
@@ -1998,6 +2175,7 @@ export function App() {
                 setDelvesOpen(false);
                 setWorldOpen(false);
                 setArmyOpen(false);
+                setConquestOpen(false);
                 setInspectedStat(null);
                 setUnclaimedCrafted(0);
                 setCourtOpen((o) => !o);
@@ -2021,11 +2199,15 @@ export function App() {
                 setDelvesOpen(false);
                 setWorldOpen(false);
                 setArmyOpen(false);
+                setConquestOpen(false);
                 setInspectedStat(null);
                 setWildsOpen((o) => !o);
               }}
             >
               <img src="/assets/icons/ui_wilds.png" alt="Wilds" />
+              {((state.fishingGear?.worms ?? 0) + (state.fishingGear?.lures ?? 0) > 0 || (state.huntingGear?.arrows ?? 0) > 0) && (
+                <span className="dock-dot-active" title="Bait or arrows ready in the Wilds" />
+              )}
             </button>
 
             <button
@@ -2038,11 +2220,17 @@ export function App() {
                 setWildsOpen(false);
                 setWorldOpen(false);
                 setArmyOpen(false);
+                setConquestOpen(false);
                 setInspectedStat(null);
                 setDelvesOpen((o) => !o);
               }}
             >
               <img src="/assets/icons/ui_delves.png" alt="Warband" />
+              {(state.heroes ?? []).some((h) => h.hp < h.maxHp) ? (
+                <span className="dock-badge" title="Injured hero in Warband">!</span>
+              ) : (state.inventory ?? []).length > 0 && (
+                <span className="dock-dot-active" title="Forged gear in Armory" />
+              )}
             </button>
             <button
               className={`dock-slot ${worldOpen ? 'active' : ''}`}
@@ -2054,6 +2242,7 @@ export function App() {
                 setWildsOpen(false);
                 setDelvesOpen(false);
                 setArmyOpen(false);
+                setConquestOpen(false);
                 setInspectedStat(null);
                 setWorldInitialView('map');
                 setWorldOpen((o) => !o);
@@ -2079,13 +2268,52 @@ export function App() {
                 setWildsOpen(false);
                 setDelvesOpen(false);
                 setWorldOpen(false);
+                setConquestOpen(false);
                 setInspectedStat(null);
                 setArmyOpen((o) => !o);
               }}
             >
               <img src="/assets/icons/ui_war.png" alt="Army & Barracks" />
-              {((state.army?.recruitQueue?.length ?? 0) > 0 || state.army?.tierResearch) && (
+              {(state.army && getTotalWoundedSoldiers(state.army) > 0) ? (
+                <span className="dock-badge" title="Wounded soldiers need Infirmary treatment">!</span>
+              ) : ((state.army?.recruitQueue?.length ?? 0) > 0 || state.army?.tierResearch) && (
                 <span className="dock-dot-active" title="Troops training" />
+              )}
+            </button>
+            <button
+              className={`dock-slot ${conquestOpen ? 'active' : ''}`}
+              title="Conquest & Multi-City Empire"
+              onClick={() => {
+                setBuildMenuOpen(false);
+                setForgeOpen(false);
+                setCourtOpen(false);
+                setWildsOpen(false);
+                setDelvesOpen(false);
+                setWorldOpen(false);
+                setArmyOpen(false);
+                setInspectedStat(null);
+                setConquestOpen((o) => !o);
+              }}
+            >
+              <img src="/assets/icons/ui_codex.png" alt="Conquest" />
+              {(state.conquest?.activeBigWar ||
+                state.conquest?.territories.some((t) => t.status === 'ruins' && !t.ruinsClearJob)) ? (
+                <span className="dock-badge" title="Action required on Conquest map">!</span>
+              ) : (
+                (state.conquest?.activeConquestWar ||
+                  state.conquest?.activeScoutMission ||
+                  state.conquest?.territories.some((t) => t.status === 'ruins' && t.ruinsClearJob)) && (
+                  <span
+                    className="dock-dot-active"
+                    title={
+                      state.conquest?.activeConquestWar
+                        ? 'Conquest war underway'
+                        : state.conquest?.activeScoutMission
+                          ? 'Scout mission active'
+                          : 'Ruins being cleared'
+                    }
+                  />
+                )
               )}
             </button>
           </nav>
@@ -2261,7 +2489,7 @@ export function App() {
                 const visitId = state.activeCaravan?.id ?? '';
                 setCaravanRefused((prev) =>
                   prev.visitId === visitId
-                    ? { visitId, keys: prev.keys.includes(itemKey) ? prev.keys : [...prev.keys, itemKey] }
+                    ? { visitId, keys: [...prev.keys, itemKey] }
                     : { visitId, keys: [itemKey] },
                 );
                 notify({
@@ -2564,6 +2792,152 @@ export function App() {
                 showToast('Field Infirmary treated wounded soldiers!', '/assets/icons/res_herbs.png', 'good');
               }}
               onClose={() => setArmyOpen(false)}
+            />
+          )}
+          {/* Big Left-Side Live Siege Battle Command Panel */}
+          {siegeView && siegeTerritory && (
+            <SiegeWarPanel
+              state={state}
+              territoryId={siegeView.territoryId}
+              isAttacking={siegeView.isAttacking}
+              now={now}
+              onOpenMap={() => setConquestOpen(true)}
+              onReturnToCity={() => setSiegeView(null)}
+            />
+          )}
+
+          {/* Big Left-Side Live Ruins Restoration Panel */}
+          {ruinsViewId && ruinsTerritory && (
+            <RuinsPanel
+              state={state}
+              territoryId={ruinsViewId}
+              now={now}
+              onSetWorkers={(territoryId, count) => {
+                dispatch({
+                  type: 'SET_RUIN_CLEARERS',
+                  territoryId,
+                  villagersCount: count,
+                  now: Date.now(),
+                });
+              }}
+              onReturn={() => setRuinsViewId(null)}
+            />
+          )}
+
+          {/* On-Screen Villager Transfer Button (stays in HUD layer like top-left notifications!) */}
+          {!siegeView && !ruinsViewId && state.conquest && Object.keys(state.conquest.cities).length >= 2 && (
+            <button
+              className="parchment-btn transfer-float-btn"
+              onClick={() => setTransferOpen(true)}
+            >
+              Transfer Villagers
+            </button>
+          )}
+
+          {bigWarModalOpen && state.conquest?.activeBigWar && (
+            <IncomingBigWarModal
+              state={state}
+              now={now}
+              onStartNow={() => {
+                const targetId = state.conquest!.activeBigWar!.targetCityId;
+                dispatch({ type: 'START_BIG_WAR_NOW', now: Date.now() });
+                setBigWarModalOpen(false);
+                setSiegeView({ territoryId: targetId, isAttacking: false });
+              }}
+              onWatchBattle={(cityId) => {
+                setBigWarModalOpen(false);
+                setSiegeView({ territoryId: cityId, isAttacking: false });
+              }}
+              onClose={() => setBigWarModalOpen(false)}
+            />
+          )}
+
+          {transferOpen && (
+            <CityTransferPanel
+              state={state}
+              onTransfer={(fromCityId, toCityId, count) => {
+                dispatch({ type: 'TRANSFER_VILLAGERS', fromCityId, toCityId, count });
+                showToast(`Transferred ${count} villagers!`, '/assets/icons/ui_estate.png', 'good');
+              }}
+              onClose={() => setTransferOpen(false)}
+            />
+          )}
+
+          {/* Centered Post-War Chronicle Result Modal */}
+          {warResultReport && (
+            <div className="forge-overlay" onClick={() => setWarResultReport(null)}>
+              <div className="war-result-modal" onClick={(e) => e.stopPropagation()}>
+                <WarChronicleView report={warResultReport} inModal />
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+                  <button
+                    className="parchment-btn gold"
+                    style={{ fontSize: 12, padding: '7px 18px' }}
+                    onClick={() => setWarResultReport(null)}
+                  >
+                    Close Report
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Conquest & Multi-City Switcher */}
+          {conquestOpen && (
+            <ConquestModal
+              state={state}
+              now={now}
+              onSendScout={(targetTerritoryId) => {
+                const tName = state.conquest?.territories.find((t) => t.id === targetTerritoryId)?.name ?? 'Kingdom';
+                dispatch({
+                  type: 'SEND_CONQUEST_SCOUT',
+                  targetTerritoryId,
+                  now: Date.now(),
+                });
+                notify({
+                  title: 'Scouts Dispatched!',
+                  subtitle: `En route to ${tName} to uncover garrison intel`,
+                  icon: '/assets/icons/ui_codex.png',
+                  tone: 'gold',
+                });
+              }}
+              onLaunchWar={(targetTerritoryId, sentSoldiers) => {
+                dispatch({
+                  type: 'LAUNCH_CONQUEST_WAR',
+                  targetTerritoryId,
+                  sentSoldiers,
+                  now: Date.now(),
+                });
+                notify({
+                  title: 'Conquest War Launched!',
+                  subtitle: 'Your army is marching',
+                  icon: '/assets/icons/ui_war.png',
+                  tone: 'warn',
+                });
+              }}
+              onOpenRuins={(territoryId) => {
+                setConquestOpen(false);
+                setSiegeView(null);
+                setRuinsViewId(territoryId);
+              }}
+              onOpenBigWar={() => {
+                setConquestOpen(false);
+                setBigWarModalOpen(true);
+              }}
+              onSwitchCity={(territoryId) => {
+                clearSelection();
+                setSiegeView(null);
+                setRuinsViewId(null);
+                setConquestOpen(false);
+                dispatch({ type: 'SWITCH_CITY', territoryId });
+                const cityName = state.conquest?.cities[territoryId]?.name ?? 'City';
+                showToast(`Entered ${cityName}`, '/assets/icons/ui_estate.png', 'gold');
+              }}
+              onWatchBattle={(territoryId, isAttacking) => {
+                setConquestOpen(false);
+                setRuinsViewId(null);
+                setSiegeView({ territoryId, isAttacking });
+              }}
+              onClose={() => setConquestOpen(false)}
             />
           )}
         </>

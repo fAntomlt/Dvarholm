@@ -186,28 +186,49 @@ export function CaravanModal({
                   const qty = state.artisanal?.[k] ?? 0;
                   if (qty <= 0) return null;
                   const rec = ARTISANAL_RECIPES[k];
-                  const refused = refusedKeys.includes(`artisanal:${k}`);
+                  const refusedCount = Math.min(
+                    qty,
+                    refusedKeys.filter((rk) => rk === `artisanal:${k}`).length,
+                  );
+                  const sellableQty = qty - refusedCount;
                   return (
-                    <button
-                      key={k}
-                      disabled={refused}
-                      className={`bp-visual-card ${selected?.id === k ? 'active' : ''}`}
-                      style={refused ? { opacity: 0.4 } : undefined}
-                      onClick={() => {
-                        setSelected({ kind: 'artisanal', id: k, name: rec.name, baseGold: rec.baseSellGold });
-                        setMarkup(1.0);
-                        setPatience(100);
-                      }}
-                    >
-                      <img src="/assets/icons/res_food.png" alt="" style={{ width: 22, height: 22 }} />
-                      <span style={{ flex: 1, fontSize: 12 }}>
-                        {rec.name} <strong style={{ opacity: 0.75 }}>×{qty}</strong>
-                      </span>
-                      <span className="ck-mini-cost">
-                        <img src="/assets/icons/res_gold.png" alt="" />
-                        {refused ? 'Refused' : rec.baseSellGold}
-                      </span>
-                    </button>
+                    <div key={k} style={{ display: 'contents' }}>
+                      {sellableQty > 0 && (
+                        <button
+                          className={`bp-visual-card ${selected?.id === k ? 'active' : ''}`}
+                          onClick={() => {
+                            setSelected({ kind: 'artisanal', id: k, name: rec.name, baseGold: rec.baseSellGold });
+                            setMarkup(1.0);
+                            setPatience(100);
+                          }}
+                        >
+                          <img src="/assets/icons/res_food.png" alt="" style={{ width: 22, height: 22 }} />
+                          <span style={{ flex: 1, fontSize: 12 }}>
+                            {rec.name} <strong style={{ opacity: 0.75 }}>×{sellableQty}</strong>
+                          </span>
+                          <span className="ck-mini-cost">
+                            <img src="/assets/icons/res_gold.png" alt="" />
+                            {rec.baseSellGold}
+                          </span>
+                        </button>
+                      )}
+                      {refusedCount > 0 && (
+                        <button
+                          disabled
+                          className="bp-visual-card"
+                          style={{ opacity: 0.42 }}
+                        >
+                          <img src="/assets/icons/res_food.png" alt="" style={{ width: 22, height: 22 }} />
+                          <span style={{ flex: 1, fontSize: 12 }}>
+                            {rec.name} <strong style={{ opacity: 0.75 }}>×{refusedCount}</strong>
+                          </span>
+                          <span className="ck-mini-cost">
+                            <img src="/assets/icons/res_gold.png" alt="" />
+                            Refused
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
                 {(state.inventory ?? []).map((item) => {

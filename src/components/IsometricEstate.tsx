@@ -59,6 +59,8 @@ interface IsometricEstateProps {
   dayPhase: 'dawn' | 'noon' | 'dusk' | 'night';
   effects: MapEffectEvent[];
   paused?: boolean;
+  battleMode?: boolean;
+  ruinsMode?: boolean;
   onSelectBuilding: (id: string | null) => void;
   onSelectPlot: (id: string | null) => void;
   onSelectHusbandry: (id: string | null) => void;
@@ -251,6 +253,8 @@ export function IsometricEstate({
   dayPhase,
   effects,
   paused = false,
+  battleMode = false,
+  ruinsMode = false,
   onSelectBuilding,
   onSelectPlot,
   onSelectHusbandry,
@@ -316,6 +320,10 @@ export function IsometricEstate({
   const pauseTriggerRef = useRef<((isPaused: boolean) => void) | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const battleModeRef = useRef(battleMode);
+  battleModeRef.current = battleMode;
+  const ruinsModeRef = useRef(ruinsMode);
+  ruinsModeRef.current = ruinsMode;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -329,6 +337,25 @@ export function IsometricEstate({
     const particles: Particle[] = [];
     const villagers: SmartVillager[] = [];
     const floatingPins: { c: Container; baseY: number; phase: number }[] = [];
+    const battleSoldiers: {
+      c: Container;
+      baseX: number;
+      baseY: number;
+      phase: number;
+      team: 'ally' | 'enemy';
+      role: 'melee' | 'archer' | 'cavalry' | 'siege';
+      lungeDir: number;
+      spark: Graphics;
+    }[] = [];
+    const battleArrows: {
+      g: Graphics;
+      startX: number;
+      startY: number;
+      endX: number;
+      endY: number;
+      progress: number;
+      speed: number;
+    }[] = [];
     let petitionerWalk: {
       id: string;
       gx: number;
@@ -984,8 +1011,11 @@ export function IsometricEstate({
       c.hitArea = new Polygon([0, -56, 26, -24, 24, 8, 0, 14, -24, 8, -26, -24]);
       const onCooldown = Boolean(n.lastGatheredAt && nowRef.current - n.lastGatheredAt < 180_000);
       c.alpha = onCooldown ? 0.62 : 1;
-      c.eventMode = movingRef.current || placingItemRef.current ? 'none' : 'static';
-      c.cursor = 'pointer';
+      c.eventMode =
+        battleModeRef.current || ruinsModeRef.current || movingRef.current || placingItemRef.current
+          ? 'none'
+          : 'static';
+      c.cursor = battleModeRef.current || ruinsModeRef.current ? 'default' : 'pointer';
       c.on('pointertap', (e) => {
         e.stopPropagation();
         if (dragMoved || movingRef.current || placingItemRef.current) return;
@@ -1092,7 +1122,7 @@ export function IsometricEstate({
         }
 
         const ready = (nowRef.current - unit.lastCollectedAt) / 1000 >= def.cycleSeconds;
-        if (ready && textures.icon_food) {
+        if (!battleModeRef.current && !ruinsModeRef.current && ready && textures.icon_food) {
           const iconTex =
             def.yieldResource === 'gold'
               ? textures.icon_gold ?? textures.icon_food
@@ -1106,8 +1136,10 @@ export function IsometricEstate({
       const isMovingThis = movingRef.current?.kind === 'husbandry' && movingRef.current.id === unit.id;
       c.alpha = isMovingThis && isDraggingMoveTarget ? 0.3 : 1;
       c.eventMode =
-        (movingRef.current && !isMovingThis) || placingItemRef.current ? 'none' : 'static';
-      c.cursor = isMovingThis ? 'grab' : 'pointer';
+        battleModeRef.current || ruinsModeRef.current || (movingRef.current && !isMovingThis) || placingItemRef.current
+          ? 'none'
+          : 'static';
+      c.cursor = battleModeRef.current || ruinsModeRef.current ? 'default' : isMovingThis ? 'grab' : 'pointer';
       c.on('pointerdown', (e) => {
         if (isMovingThis) {
           e.stopPropagation();
@@ -1233,13 +1265,13 @@ export function IsometricEstate({
           container.addChild(bl);
         }
 
-        if (plot.stage === 'ready' && textures.icon_food) {
+        if (!battleModeRef.current && !ruinsModeRef.current && plot.stage === 'ready' && textures.icon_food) {
           container.addChild(createCalloutPin(0x8fe87e, textures.icon_food, -44, plot.gridX * 3 + plot.gridY));
         }
 
         const isMovingThisPlot = movingRef.current?.kind === 'plot' && movingRef.current.id === plot.id;
         container.eventMode =
-          (movingRef.current && !isMovingThisPlot) || placingItemRef.current ? 'none' : 'static';
+          battleModeRef.current || ruinsModeRef.current || (movingRef.current && !isMovingThisPlot) || placingItemRef.current ? 'none' : 'static';
         container.cursor = isMovingThisPlot ? 'grab' : 'pointer';
         container.on('pointerdown', (e) => {
           if (isMovingThisPlot) {
@@ -1267,8 +1299,8 @@ export function IsometricEstate({
         renderBuilding(b, season);
       }
 
-      // Render Physical Petitioner NPC walking slowly up to the Keep courtyard (respects Keep boundary!)
-      if (st.activePetitioner) {
+      // Render Physical Petitioner NPC walking slowly up to the Keep courtyard (hidden during war/ruins!)
+      if (st.activePetitioner && !battleModeRef.current && !ruinsModeRef.current) {
         const keep = st.buildings.find((b) => b.type === 'keep');
         const kx = keep?.gridX ?? 12;
         const ky = keep?.gridY ?? 12;
@@ -1458,9 +1490,241 @@ export function IsometricEstate({
         entityLayer.addChild(cc);
       }
 
+      // Render Realistic Tactical Siege Battle across the city (grounded on unblocked tiles only!)
+      battleSoldiers.length = 0;
+      battleArrows.length = 0;
+      if (battleModeRef.current) {
+        const keep = st.buildings.find((b) => b.type === 'keep');
+        const kx = keep?.gridX ?? 12;
+        const ky = keep?.gridY ?? 12;
+        const usedTiles = new Set<string>();
+        // Keep troops strictly clear of building footprints (1-tile padding around every building + plots + nodes!)
+        const isSafeBattleTile = (cx: number, cy: number): boolean => {
+          const key = `${cx},${cy}`;
+          if (blocked.has(key) || usedTiles.has(key) || !isInsideUnlocked(cx, cy, bounds)) return false;
+          for (const b of st.buildings) {
+            if (Math.abs(cx - b.gridX) <= 1 && Math.abs(cy - b.gridY) <= 1) return false;
+          }
+          for (const p of st.plots) {
+            if (cx === p.gridX && cy === p.gridY) return false;
+          }
+          return true;
+        };
+        const findOpenTile = (tx: number, ty: number): { x: number; y: number } => {
+          const rx = Math.round(tx);
+          const ry = Math.round(ty);
+          for (let r = 0; r <= 8; r++) {
+            for (let dx = -r; dx <= r; dx++) {
+              for (let dy = -r; dy <= r; dy++) {
+                if (r > 0 && Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+                const cx = rx + dx;
+                const cy = ry + dy;
+                if (isSafeBattleTile(cx, cy)) {
+                  usedTiles.add(`${cx},${cy}`);
+                  return { x: cx, y: cy };
+                }
+              }
+            }
+          }
+          return { x: rx, y: ry };
+        };
+
+        const addShadow = (cont: Container, color: number) => {
+          const sh = new Graphics();
+          sh.ellipse(0, -1, 16, 6).fill({ color: 0x0e0a06, alpha: 0.48 });
+          sh.ellipse(0, -1, 18, 7).stroke({ width: 1.5, color, alpha: 0.65 });
+          cont.addChild(sh);
+        };
+
+        const spawnUnit = (
+          gx: number,
+          gy: number,
+          team: 'ally' | 'enemy',
+          role: 'melee' | 'archer' | 'cavalry' | 'siege',
+          tex: Texture | undefined,
+          facingRight: boolean,
+          phase: number,
+          spark: Graphics,
+          offsetX = 0,
+        ) => {
+          const iso = gridToIso(gx, gy);
+          const cont = new Container();
+          const accent = team === 'ally' ? 0x3b82d6 : 0xd64545;
+          addShadow(cont, accent);
+          if (tex) {
+            const sp = new Sprite(tex);
+            sp.anchor.set(0.5, 0.94);
+            const h = role === 'cavalry' ? 60 : role === 'siege' ? 50 : 52;
+            const sc = h / Math.max(1, tex.height);
+            sp.scale.set(facingRight ? sc : -sc, sc);
+            cont.addChild(sp);
+          }
+          const flag = new Graphics();
+          const fx = facingRight ? -1 : 1;
+          flag.rect(fx - 1, -66, 2, 18).fill(0x4a3520);
+          flag.poly([fx, -66, fx + (facingRight ? 12 : -12), -61, fx, -56]).fill(accent);
+          cont.addChild(flag);
+          cont.position.set(iso.x + offsetX, iso.y);
+          cont.zIndex = (gx + gy) * 10 + 5.1;
+          entityLayer.addChild(cont);
+          battleSoldiers.push({
+            c: cont,
+            baseX: iso.x + offsetX,
+            baseY: iso.y,
+            phase,
+            team,
+            role,
+            lungeDir: facingRight ? 1 : -1,
+            spark,
+          });
+          return { x: iso.x + offsetX, y: iso.y };
+        };
+
+        // 1. Frontline Melee Pairs (Footmen & Pikemen clashing on open courtyard tiles)
+        const meleeTargets: Array<[number, number]> = [
+          [kx - 1, ky + 3],
+          [kx + 1, ky + 3],
+          [kx + 3, ky + 1],
+          [kx - 3, ky + 1],
+          [kx + 2, ky + 2],
+        ];
+        const allyMeleeTex = [textures.fighter_vanguard, textures.fighter_berserker].filter(Boolean) as Texture[];
+        const enemyMeleeTex = [textures.enemy_raider, textures.npc_bandit].filter(Boolean) as Texture[];
+        const dummySpark = new Graphics();
+
+        meleeTargets.forEach(([tx, ty], i) => {
+          const tile = findOpenTile(tx, ty);
+          const iso = gridToIso(tile.x, tile.y);
+          const spark = new Graphics();
+          spark.position.set(iso.x, iso.y - 26);
+          spark.zIndex = (tile.x + tile.y) * 10 + 7;
+          entityLayer.addChild(spark);
+
+          spawnUnit(
+            tile.x,
+            tile.y,
+            'ally',
+            'melee',
+            allyMeleeTex[i % Math.max(1, allyMeleeTex.length)],
+            true,
+            i * 1.17,
+            spark,
+            -20,
+          );
+          spawnUnit(
+            tile.x,
+            tile.y,
+            'enemy',
+            'melee',
+            enemyMeleeTex[i % Math.max(1, enemyMeleeTex.length)],
+            false,
+            i * 1.17 + 0.45,
+            spark,
+            20,
+          );
+        });
+
+        // 2. Backline Allied Archers (grouped together at safe range, firing arcing arrow volleys — NEVER in melee!)
+        const allyArcherPos: Array<{ x: number; y: number }> = [];
+        [
+          [kx - 3, ky + 4],
+          [kx - 2, ky + 5],
+          [kx - 4, ky + 3],
+        ].forEach(([tx, ty], i) => {
+          const tile = findOpenTile(tx, ty);
+          allyArcherPos.push(
+            spawnUnit(tile.x, tile.y, 'ally', 'archer', textures.fighter_ranger ?? textures.villager_walk_1, true, i * 0.9, dummySpark),
+          );
+        });
+
+        // 3. Defending Enemy Archers (grouped near Keep entrance / rear wall)
+        const enemyArcherPos: Array<{ x: number; y: number }> = [];
+        [
+          [kx + 3, ky - 1],
+          [kx + 2, ky - 2],
+          [kx + 4, ky],
+        ].forEach(([tx, ty], i) => {
+          const tile = findOpenTile(tx, ty);
+          enemyArcherPos.push(
+            spawnUnit(tile.x, tile.y, 'enemy', 'archer', textures.npc_bandit ?? textures.enemy_raider, false, i * 0.85, dummySpark),
+          );
+        });
+
+        // 4. Outer Flank Cavalry (sweeping patrols on open perimeter)
+        [
+          [kx + 4, ky + 4],
+          [kx - 4, ky + 5],
+        ].forEach(([tx, ty], i) => {
+          const tile = findOpenTile(tx, ty);
+          spawnUnit(
+            tile.x,
+            tile.y,
+            i === 0 ? 'ally' : 'enemy',
+            'cavalry',
+            i === 0 ? textures.fighter_berserker ?? textures.fighter_vanguard : textures.enemy_raider ?? textures.npc_bandit,
+            i === 0,
+            i * 1.9,
+            dummySpark,
+          );
+        });
+
+        // 5. Siege Engineers firing slow heavy bolts toward the Keep
+        const keepIso = gridToIso(kx, ky);
+        const siegeTile = findOpenTile(kx - 1, ky + 6);
+        const siegePos = spawnUnit(siegeTile.x, siegeTile.y, 'ally', 'siege', textures.villager_walk_1, true, 0.2, dummySpark);
+
+        // Arcing arrow volleys originating strictly from the Archer groups!
+        allyArcherPos.forEach((ap, i) => {
+          const tgt = enemyArcherPos[i % enemyArcherPos.length] ?? { x: keepIso.x + 40, y: keepIso.y + 10 };
+          const ag = new Graphics();
+          ag.moveTo(-9, 0).lineTo(9, 0).stroke({ width: 2, color: 0xf5cb5c });
+          ag.zIndex = 9999;
+          entityLayer.addChild(ag);
+          battleArrows.push({
+            g: ag,
+            startX: ap.x + 8,
+            startY: ap.y - 34,
+            endX: tgt.x,
+            endY: tgt.y - 24,
+            progress: i * 0.33,
+            speed: 0.52 + i * 0.08,
+          });
+        });
+        enemyArcherPos.forEach((ep, i) => {
+          const tgt = allyArcherPos[i % allyArcherPos.length] ?? { x: keepIso.x - 40, y: keepIso.y + 20 };
+          const ag = new Graphics();
+          ag.moveTo(-9, 0).lineTo(9, 0).stroke({ width: 2, color: 0xff8a7a });
+          ag.zIndex = 9999;
+          entityLayer.addChild(ag);
+          battleArrows.push({
+            g: ag,
+            startX: ep.x - 8,
+            startY: ep.y - 34,
+            endX: tgt.x,
+            endY: tgt.y - 24,
+            progress: i * 0.31 + 0.15,
+            speed: 0.48 + i * 0.07,
+          });
+        });
+        // Heavy siege shot toward Keep walls
+        const sg = new Graphics();
+        sg.circle(0, 0, 5).fill(0xff9d4a).stroke({ width: 1.5, color: 0xffe285 });
+        sg.zIndex = 9999;
+        entityLayer.addChild(sg);
+        battleArrows.push({
+          g: sg,
+          startX: siegePos.x,
+          startY: siegePos.y - 28,
+          endX: keepIso.x,
+          endY: keepIso.y - 52,
+          progress: 0.1,
+          speed: 0.24,
+        });
+      }
+
       // Render Physical Active Bandit Warband outside the Keep Gates during an Approaching or Live Battle!
       const activeWar = (st.pendingRaids ?? []).find((r) => !r.resolved);
-      if (activeWar) {
+      if (activeWar && !battleModeRef.current) {
         const keep = st.buildings.find((b) => b.type === 'keep');
         const wx = (keep?.gridX ?? 12) + 3;
         const wy = (keep?.gridY ?? 12) + 3;
@@ -1557,7 +1821,10 @@ export function IsometricEstate({
 
       const texKey = getBuildingTextureKey(b, season);
       const hasRealWinterArt = texKey.endsWith('_winter');
-      const tex = textures[texKey] ?? textures[BUILDINGS[b.type].spriteKey];
+      const useRuinsSprite = ruinsModeRef.current && Boolean(textures.building_ruins);
+      const tex = useRuinsSprite
+        ? textures.building_ruins
+        : (textures[texKey] ?? textures[BUILDINGS[b.type].spriteKey]);
       if (tex) {
         const sprite = new Sprite(tex);
         sprite.anchor.set(0.5, 0.72);
@@ -1596,8 +1863,8 @@ export function IsometricEstate({
       const isMovingThisBuilding =
         movingRef.current?.kind === 'building' && movingRef.current.id === b.id;
       container.eventMode =
-        (movingRef.current && !isMovingThisBuilding) || placingItemRef.current ? 'none' : 'static';
-      container.cursor = isMovingThisBuilding ? 'grab' : 'pointer';
+        battleModeRef.current || ruinsModeRef.current || (movingRef.current && !isMovingThisBuilding) || placingItemRef.current ? 'none' : 'static';
+      container.cursor = battleModeRef.current || ruinsModeRef.current ? 'default' : isMovingThisBuilding ? 'grab' : 'pointer';
       container.on('pointerdown', (e) => {
         if (isMovingThisBuilding) {
           e.stopPropagation();
@@ -1710,10 +1977,15 @@ export function IsometricEstate({
           npc_petitioner: '/assets/sprites/npc_petitioner.png',
           npc_settler: '/assets/sprites/npc_settler.png',
           npc_bandit: '/assets/sprites/npc_bandit.png',
+          fighter_vanguard: '/assets/combat/fighter_vanguard.png',
+          fighter_ranger: '/assets/combat/fighter_ranger.png',
+          fighter_berserker: '/assets/combat/fighter_berserker.png',
+          enemy_raider: '/assets/combat/enemy_raider.png',
           pin_scroll: '/assets/icons/pin_scroll.png',
           pin_settler: '/assets/icons/pin_settler.png',
           pin_raid: '/assets/icons/pin_raid.png',
           scaffolding: '/assets/sprites/scaffolding.png',
+          building_ruins: '/assets/sprites/building_ruins.png',
           plot_empty: '/assets/sprites/plot_empty.png',
           plot_growing: '/assets/sprites/plot_growing.png',
           plot_overgrown: '/assets/sprites/plot_overgrown.png',
@@ -2022,6 +2294,55 @@ export function IsometricEstate({
             }
           }
 
+          // Animate live siege troops by role (grounded — NO floating!)
+          if (battleModeRef.current && battleSoldiers.length > 0) {
+            for (const bs of battleSoldiers) {
+              if (bs.c.destroyed) continue;
+              if (bs.role === 'melee') {
+                const swing = Math.sin(elapsedTotal * 5.2 + bs.phase);
+                const lunge = Math.max(0, swing) * 11 * bs.lungeDir;
+                bs.c.position.set(bs.baseX + lunge, bs.baseY);
+                bs.c.rotation = swing * 0.06 * bs.lungeDir;
+                if (bs.team === 'ally' && !bs.spark.destroyed) {
+                  bs.spark.clear();
+                  if (swing > 0.78) {
+                    const alpha = (swing - 0.78) / 0.22;
+                    bs.spark.circle(0, 0, 4 + alpha * 6).fill({ color: 0xffe285, alpha: alpha * 0.85 });
+                    bs.spark.moveTo(-10, -6).lineTo(10, 6).stroke({ width: 1.8, color: 0xffffff, alpha });
+                    bs.spark.moveTo(10, -6).lineTo(-10, 6).stroke({ width: 1.8, color: 0xffc857, alpha });
+                  }
+                }
+              } else if (bs.role === 'archer') {
+                // Archers stay planted in their firing line, subtle draw recoil
+                const draw = Math.sin(elapsedTotal * 2.2 + bs.phase);
+                bs.c.position.set(bs.baseX, bs.baseY);
+                bs.c.rotation = draw * 0.03 * bs.lungeDir;
+              } else if (bs.role === 'cavalry') {
+                // Cavalry makes grounded short flanking arcs on the outer perimeter
+                const patrol = Math.sin(elapsedTotal * 1.4 + bs.phase) * 26;
+                bs.c.position.set(bs.baseX + patrol, bs.baseY + Math.cos(elapsedTotal * 2.8 + bs.phase) * 2);
+                bs.c.rotation = Math.sin(elapsedTotal * 6 + bs.phase) * 0.025;
+              } else {
+                // Siege engineers steady stance
+                bs.c.position.set(bs.baseX, bs.baseY);
+                bs.c.rotation = Math.sin(elapsedTotal * 1.5) * 0.015;
+              }
+            }
+            for (const ar of battleArrows) {
+              if (ar.g.destroyed) continue;
+              ar.progress += dt * ar.speed;
+              if (ar.progress > 1) ar.progress -= 1;
+              const t = ar.progress;
+              const x = ar.startX + (ar.endX - ar.startX) * t;
+              const arcY = Math.sin(t * Math.PI) * 95;
+              const y = ar.startY + (ar.endY - ar.startY) * t - arcY;
+              const dx = ar.endX - ar.startX;
+              const dy = ar.endY - ar.startY - Math.cos(t * Math.PI) * 95 * Math.PI;
+              ar.g.position.set(x, y);
+              ar.g.rotation = Math.atan2(dy, dx);
+            }
+          }
+
           // Animate all connected interactive callout pins (ready harvests, caravan buy, petitioner scroll!)
           for (const pin of floatingPins) {
             if (pin.c.destroyed) continue;
@@ -2273,6 +2594,8 @@ export function IsometricEstate({
   const visualSceneKey = [
     curSeason,
     dayPhase,
+    battleMode ? 'battle' : '',
+    ruinsMode ? 'ruins' : '',
     selectedBuildingId ?? '',
     selectedPlotId ?? '',
     selectedHusbandryId ?? '',

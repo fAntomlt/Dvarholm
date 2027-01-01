@@ -186,7 +186,18 @@ export function DelvesModal({
                 />
               </div>
 
-              {selectedHp < selectedMaxHp && (
+              {selectedHp < selectedMaxHp && (() => {
+                const heroInExp = (state.expeditions ?? []).some(
+                  (e) => !e.claimed && e.heroIds.includes(selectedOwned.id),
+                );
+                const heroInRaid = (state.pendingRaids ?? []).some(
+                  (r) =>
+                    !r.resolved &&
+                    ((r.defenderHeroIds ?? []).includes(selectedOwned.id) ||
+                      (r.phase === 'fighting' && r.defenderHeroIds === undefined)),
+                );
+                const heroAway = heroInExp || heroInRaid;
+                return (
                 <button
                   className="parchment-btn gold"
                   style={{
@@ -198,14 +209,15 @@ export function DelvesModal({
                     justifyContent: 'center',
                     gap: 6,
                   }}
-                  disabled={!canHealWithMats}
+                  disabled={!canHealWithMats || heroAway}
                   onClick={() => {
+                    if (heroAway) return;
                     sfx.playFanfare();
                     onHealHero(selectedOwned.id);
                   }}
                 >
-                  <Heart size={12} /> Heal
-                  {salveCount > 0 ? (
+                  <Heart size={12} /> {heroAway ? 'In Battle / Away' : 'Heal'}
+                  {!heroAway && (salveCount > 0 ? (
                     <span className="ck-mini-cost">
                       <img src="/assets/icons/rec_salve.png" alt="Salve" /> 1
                     </span>
@@ -221,9 +233,10 @@ export function DelvesModal({
                         <img src="/assets/icons/res_food.png" alt="" />12
                       </span>
                     </span>
-                  )}
+                  ))}
                 </button>
-              )}
+                );
+              })()}
             </div>
           )}
 
