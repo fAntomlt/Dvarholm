@@ -1,13 +1,26 @@
 import {
   createEmptyArmyState,
+  getArmyStatsSummary,
   getArmyUpkeepPerHour,
   getBarracksCapPerClass,
   getClassUsedSpots,
   getInfirmaryHealRatePerHour,
   getInfirmaryLevel,
+  getTotalHealthySoldiers,
   getTotalWoundedSoldiers,
   getTrainingGroundsLevel,
+  resolveArmyBattle,
 } from './army';
+import { pickBattleChronicleQuote } from './battleQuotes';
+import {
+  buildEnemyGarrisonForRank,
+  createFreshClearedCity,
+  createInitialConquestState,
+  getScoutMissionDurations,
+  getTerritoryDisplayData,
+  isTerritoryAttackable,
+  syncActiveCityToConquest,
+} from './conquest';
 import {
   ARTISANAL_RECIPES,
   BUILDINGS,
@@ -42,6 +55,8 @@ import type {
   ResourceBag,
   ResourceKey,
   Season,
+  SoldierClass,
+  TierCounts,
 } from './types';
 
 const SEASONS_ORDER: Season[] = ['spring', 'summer', 'autumn', 'winter'];
@@ -248,7 +263,7 @@ export function generateCaravanOffers(seed: number): CaravanOffer[] {
 }
 
 export function createInitialState(now: number = Date.now()): RealmState {
-  return {
+  const base: RealmState = {
     version: 5,
     realmName: 'Dvarholm',
     age: 2,
@@ -440,6 +455,19 @@ export function createInitialState(now: number = Date.now()): RealmState {
     stewardReturnBuffUntil: null,
     lastOfflineSummary: null,
   };
+  const initialArmy = createEmptyArmyState();
+  base.army = initialArmy;
+  base.conquest = createInitialConquestState(now, {
+    buildings: base.buildings,
+    plots: base.plots,
+    naturalNodes: base.naturalNodes,
+    husbandry: base.husbandry,
+    hearth: base.hearth,
+    population: base.population,
+    sickVillagers: base.sickVillagers,
+    army: initialArmy,
+  });
+  return base;
 }
 
 export function getCurrentSeason(state: RealmState, now: number): {
@@ -703,7 +731,10 @@ export function getMaxWorkersForBuilding(level: number): number {
 }
 
 export function getAssignedWorkersTotal(state: RealmState): number {
-  return state.buildings.reduce((sum, b) => sum + b.assignedWorkers, 0);
+  return state.buildings.reduce(
+    (sum, b) => sum + b.assignedWorkers + (b.repairJob?.workersAssigned ?? 0),
+    0,
+  );
 }
 
 export function getPopulationCap(buildings: BuildingInstance[]): number {
@@ -758,7 +789,7 @@ export function getPassiveRatesBreakdown(
   let totalPerHour = 0;
 
   for (const b of state.buildings) {
-    if (b.construction) continue;
+    if (b.construction || b.damaged) continue;
     const def = BUILDINGS[b.type];
     const base = def.productionPerHour[resource];
     if (!base) continue;
@@ -849,6 +880,14 @@ export function simulateElapsed(state: RealmState, now: number): RealmState {
   const completedBuildings: string[] = [];
   let cottageCompleted = false;
   const nextBuildings = state.buildings.map((b) => {
+    if (b.repairJob && now >= b.repairJob.endsAt) {
+      completedBuildings.push(`${BUILDINGS[b.type].name} (Restored)`);
+      return {
+        ...b,
+        damaged: false,
+        repairJob: null,
+      };
+    }
     if (b.construction && now >= b.construction.endsAt) {
       completedBuildings.push(BUILDINGS[b.type].name);
       if (b.type === 'cottage') cottageCompleted = true;
@@ -918,7 +957,7 @@ export function simulateElapsed(state: RealmState, now: number): RealmState {
   const nextResources: ResourceBag = { ...state.resources };
   const gained: Partial<ResourceBag> = {};
   for (const b of nextBuildings) {
-    if (b.construction) continue; // Under construction pauses production
+    if (b.construction || b.damaged) continue; // Under construction or damaged pauses production
     const def = BUILDINGS[b.type];
     const adj = getAdjacencyBonusMultiplier({ ...state, buildings: nextBuildings }, b);
     const levelMult = 1 + (b.level - 1) * 0.25;
@@ -1245,6 +1284,452 @@ export function simulateElapsed(state: RealmState, now: number): RealmState {
     };
   }
 
+  // 7. Milestone 2: Multi-City Background Production, Conquest Wars, Ruin Clearing & Defensive Big Wars
+  let nextConquest = state.conquest
+    ? {
+        ...state.conquest,
+        territories: state.conquest.territories.map((t) => ({ ...t })),
+        cities: { ...state.conquest.cities },
+        warReports: [...(state.conquest.warReports ?? [])],
+      }
+    : undefined;
+
+  if (nextConquest) {
+    // Keep active city snapshot synchronized with latest tick updates
+    const activeId = nextConquest.activeCityId;
+    nextConquest.cities[activeId] = {
+      ...(nextConquest.cities[activeId] ?? { territoryId: activeId, name: 'Dvarholm' }),
+      buildings: nextBuildings,
+      plots: nextPlots,
+      naturalNodes: nextNodes,
+      husbandry: nextHusbandry,
+      hearth: { ...state.hearth, fuel: nextFuel, lit: nextLit },
+      population: nextPopulation,
+      sickVillagers: nextSick,
+      army: nextArmy,
+    };
+
+    // 7a. Accrue passive production & complete repairs/builds for OTHER owned cities into shared Treasury
+    for (const [cId, city] of Object.entries(nextConquest.cities)) {
+      if (cId === activeId) continue;
+      const updatedCityBuildings = city.buildings.map((b) => {
+        if (b.repairJob && now >= b.repairJob.endsAt) {
+          return { ...b, damaged: false, repairJob: null };
+        }
+        if (b.construction && now >= b.construction.endsAt) {
+          return { ...b, level: b.construction.targetLevel, construction: null };
+        }
+        return b;
+      });
+      for (const b of updatedCityBuildings) {
+        if (b.construction || b.damaged) continue;
+        const def = BUILDINGS[b.type];
+        const levelMult = 1 + (b.level - 1) * 0.25;
+        const workerMult = 0.35 + b.assignedWorkers * 0.15;
+        for (const [k, perHr] of Object.entries(def.productionPerHour)) {
+          if (perHr === undefined) continue;
+          const delta = perHr * levelMult * workerMult * productionMult * elapsedHours;
+          const key = k as ResourceKey;
+          nextResources[key] += delta;
+          gained[key] = (gained[key] ?? 0) + delta;
+        }
+      }
+      nextConquest.cities[cId] = { ...city, buildings: updatedCityBuildings };
+    }
+
+    // 7b-0. Resolve completed Scout Mission -> reveal enemy garrison & military intelligence!
+    if (nextConquest.activeScoutMission && now >= nextConquest.activeScoutMission.returnsAt) {
+      const sm = nextConquest.activeScoutMission;
+      const stIdx = nextConquest.territories.findIndex((t) => t.id === sm.targetTerritoryId);
+      if (stIdx >= 0) {
+        const stTarget = nextConquest.territories[stIdx];
+        nextConquest.territories[stIdx] = {
+          ...stTarget,
+          scouted: true,
+          scoutedAt: now,
+        };
+        completedBuildings.push(`${stTarget.name} (Scouted)`);
+      }
+      nextConquest.activeScoutMission = null;
+    }
+
+    // 7b. Resolve completed Ruin Clearing jobs -> unlock fresh empty starter cities!
+    for (let i = 0; i < nextConquest.territories.length; i++) {
+      const t = nextConquest.territories[i];
+      if (t.status === 'ruins' && t.ruinsClearJob && now >= t.ruinsClearJob.endsAt) {
+        nextConquest.territories[i] = { ...t, status: 'owned', ruinsClearJob: null };
+        nextConquest.cities[t.id] = createFreshClearedCity(t.id, t.name, t.ruinsClearJob.villagersSent);
+        completedBuildings.push(`${t.name} (Ruins Cleared)`);
+      }
+    }
+
+    // 7c. Resolve completed Conquest War (5h-8h offensive war)
+    if (nextConquest.activeConquestWar && now >= nextConquest.activeConquestWar.endsAt) {
+      const war = nextConquest.activeConquestWar;
+      const tIdx = nextConquest.territories.findIndex((t) => t.id === war.targetTerritoryId);
+      const target = tIdx >= 0 ? nextConquest.territories[tIdx] : null;
+      if (target) {
+        const res = resolveArmyBattle(
+          war.sentSoldiers,
+          target.enemyGarrison,
+          war.attackerMorale,
+          target.fortification,
+        );
+        const atkSummary = getArmyStatsSummary(war.sentSoldiers, war.attackerMorale);
+        const srcCity = nextConquest.cities[war.fromCityId];
+        const srcTerr = nextConquest.territories.find((t) => t.id === war.fromCityId);
+        const srcDisplay = srcTerr ? getTerritoryDisplayData(srcTerr) : null;
+        const targetDisplay = getTerritoryDisplayData(target);
+        // Compute killedByClass per soldier class & tier
+        const killedByClass = createEmptyArmyState().garrison;
+        for (const cls of SOLDIER_CLASS_ORDER) {
+          for (let tier = 0; tier < 5; tier++) {
+            const sent = war.sentSoldiers[cls]?.[tier] ?? 0;
+            const surv = res.attackerSurvivors[cls][tier] ?? 0;
+            const wnd = res.attackerWounded[cls][tier] ?? 0;
+            killedByClass[cls][tier] = Math.max(0, sent - surv - wnd);
+          }
+        }
+        // Return survivors & wounded back to EACH origin city with exact integer conservation (zero duplication/loss!)
+        const originEntries = war.sentByCity
+          ? Object.entries(war.sentByCity)
+          : [[war.fromCityId, war.sentSoldiers] as [string, Record<SoldierClass, TierCounts>]];
+        const cityGarrisons: Record<string, Record<SoldierClass, TierCounts>> = {};
+        const cityWounded: Record<string, Record<SoldierClass, TierCounts>> = {};
+        for (const [originId] of originEntries) {
+          const originCity = nextConquest.cities[originId];
+          if (!originCity) continue;
+          const g = { ...originCity.army.garrison };
+          const w = { ...originCity.army.wounded };
+          for (const cls of SOLDIER_CLASS_ORDER) {
+            g[cls] = [...g[cls]] as [number, number, number, number, number];
+            w[cls] = [...w[cls]] as [number, number, number, number, number];
+          }
+          cityGarrisons[originId] = g;
+          cityWounded[originId] = w;
+        }
+        for (const cls of SOLDIER_CLASS_ORDER) {
+          for (let tier = 0; tier < 5; tier++) {
+            const totalSentT = war.sentSoldiers[cls]?.[tier] ?? 0;
+            if (totalSentT <= 0) continue;
+            const totalSurv = res.attackerSurvivors[cls][tier] ?? 0;
+            const totalWnd = res.attackerWounded[cls][tier] ?? 0;
+            const activeOrigins = originEntries
+              .map(([originId, originSent]) => ({
+                originId,
+                sent: originSent[cls]?.[tier] ?? 0,
+                surv: 0,
+                wnd: 0,
+              }))
+              .filter((o) => o.sent > 0 && cityGarrisons[o.originId]);
+
+            // Distribute survivors exactly (floor + remainder capped by sent)
+            let remSurv = totalSurv;
+            for (const o of activeOrigins) {
+              const alloc = Math.min(o.sent, Math.floor((totalSurv * o.sent) / totalSentT));
+              o.surv = alloc;
+              remSurv -= alloc;
+            }
+            for (const o of activeOrigins) {
+              if (remSurv <= 0) break;
+              if (o.surv < o.sent) {
+                o.surv++;
+                remSurv--;
+              }
+            }
+
+            // Distribute wounded exactly (floor + remainder capped by sent - surv)
+            let remWnd = totalWnd;
+            for (const o of activeOrigins) {
+              const cap = Math.max(0, o.sent - o.surv);
+              const alloc = Math.min(cap, Math.floor((totalWnd * o.sent) / totalSentT));
+              o.wnd = alloc;
+              remWnd -= alloc;
+            }
+            for (const o of activeOrigins) {
+              if (remWnd <= 0) break;
+              if (o.surv + o.wnd < o.sent) {
+                o.wnd++;
+                remWnd--;
+              }
+            }
+
+            for (const o of activeOrigins) {
+              cityGarrisons[o.originId][cls][tier] += o.surv;
+              cityWounded[o.originId][cls][tier] += o.wnd;
+            }
+          }
+        }
+        for (const [originId] of originEntries) {
+          const originCity = nextConquest.cities[originId];
+          if (!originCity || !cityGarrisons[originId]) continue;
+          nextConquest.cities[originId] = {
+            ...originCity,
+            army: {
+              ...originCity.army,
+              garrison: cityGarrisons[originId],
+              wounded: cityWounded[originId],
+            },
+          };
+          if (originId === activeId) {
+            nextArmy.garrison = cityGarrisons[originId];
+            nextArmy.wounded = cityWounded[originId];
+          }
+        }
+        let goldLooted = 0;
+        if (res.victory) {
+          nextConquest.territories[tIdx] = {
+            ...target,
+            status: 'ruins',
+            scouted: true,
+            ruinsClearJob: null,
+          };
+          goldLooted = Math.round(120 + target.difficultyRank * 55 + (target.size === 'large' ? 140 : target.size === 'medium' ? 75 : 30));
+          nextResources.gold += goldLooted;
+          gained.gold = (gained.gold ?? 0) + goldLooted;
+          // Unlock random Big Defensive Wars once the player conquers their 1st territory!
+          if (nextConquest.nextBigWarAt === null) {
+            nextConquest.nextBigWarAt = now + (6 + (Math.floor(now / 1000) % 6)) * 3_600_000;
+          }
+        }
+        const totalWounded = SOLDIER_CLASS_ORDER.reduce(
+          (sum, cls) => sum + res.attackerWounded[cls].reduce((a, b) => a + b, 0),
+          0,
+        );
+        const curSeason = getCurrentSeason(state, now).season;
+        const chronicleNote = pickBattleChronicleQuote(
+          'conquest',
+          res.victory,
+          {
+            target: target.name,
+            attacker: srcCity?.name ?? 'Dvarholm',
+            ruler: targetDisplay.rulerName,
+          },
+          now + target.difficultyRank * 17,
+        );
+        nextConquest.warReports = [
+          {
+            id: `cwr-${now}`,
+            kind: 'conquest' as const,
+            territoryName: target.name,
+            victory: res.victory,
+            attackerPower: res.attackerEffective,
+            defenderPower: res.defenderEffective,
+            soldiersLost: res.attackerKilled,
+            soldiersWounded: totalWounded,
+            resolvedAt: now,
+            attackerCityName: srcCity?.name ?? 'Dvarholm',
+            attackerRulerName: srcDisplay?.rulerName ?? 'Steward of Dvarholm',
+            attackerPortrait: srcDisplay?.rulerPortrait ?? '/assets/portraits/knight.jpg',
+            defenderRulerName: targetDisplay.rulerName,
+            defenderPortrait: targetDisplay.rulerPortrait,
+            startedAt: war.startedAt,
+            durationMs: Math.max(0, war.endsAt - war.startedAt),
+            season: curSeason,
+            diversityMult: atkSummary.diversityMult,
+            counterBonusPct: res.counterBonusPct,
+            siegeBreachPct: res.siegeBreachPct,
+            fortification: target.fortification,
+            sentByClass: war.sentSoldiers,
+            survivorsByClass: res.attackerSurvivors,
+            woundedByClass: res.attackerWounded,
+            killedByClass,
+            enemyByClass: target.enemyGarrison,
+            chronicleNote,
+            territorySize: target.size,
+            goldLooted,
+          },
+          ...nextConquest.warReports,
+        ].slice(0, 20);
+      }
+      nextConquest.activeConquestWar = null;
+    }
+
+    // 7d. Defensive Big Wars (5h warning — PAUSED while offline! + live battle; ONLY unlocked after conquering 1st territory!)
+    const ownedCityIds = Object.keys(nextConquest.cities);
+    if (nextConquest.activeBigWar) {
+      let bw = nextConquest.activeBigWar;
+      // Pause preparation countdown while player was offline (same >= 5m threshold as Offline Summary!)
+      if (bw.phase === 'warning' && elapsedMs >= 5 * 60_000) {
+        bw = {
+          ...bw,
+          warningEndsAt: bw.warningEndsAt + elapsedMs,
+          battleEndsAt: bw.battleEndsAt + elapsedMs,
+        };
+        nextConquest.activeBigWar = bw;
+      }
+      if (bw.phase === 'warning' && now >= bw.warningEndsAt && now < bw.battleEndsAt) {
+        nextConquest.activeBigWar = { ...bw, phase: 'fighting' };
+      } else if (now >= bw.battleEndsAt) {
+        const targetCity = nextConquest.cities[bw.targetCityId];
+        if (targetCity) {
+          const wallDef =
+            50 +
+            targetCity.buildings
+              .filter((b) => b.type === 'watchtower' && !b.construction && !b.damaged)
+              .reduce((s, b) => s + b.level * 28, 0);
+          const prevStationed = getTotalHealthySoldiers(targetCity.army);
+          const enemyRes = resolveArmyBattle(bw.enemyArmy, targetCity.army.garrison, 82, wallDef);
+          const weWon = !enemyRes.victory;
+          let damagedCount = 0;
+          let woundedCount = 0;
+          const defWoundedByClass = createEmptyArmyState().wounded;
+          const defKilledByClass = createEmptyArmyState().garrison;
+          let updatedCity = { ...targetCity };
+
+          if (weWon) {
+            // Defenders held! Randomized light wounded casualties per class moved to Infirmary
+            const g = { ...targetCity.army.garrison };
+            const w = { ...targetCity.army.wounded };
+            let drng = (Math.floor(now / 1000) ^ 0x9e3779b9) >>> 0;
+            const dRand = () => {
+              drng = (Math.imul(drng, 1664525) + 1013904223) >>> 0;
+              return drng / 4294967296;
+            };
+            for (const cls of SOLDIER_CLASS_ORDER) {
+              g[cls] = [...g[cls]] as [number, number, number, number, number];
+              w[cls] = [...w[cls]] as [number, number, number, number, number];
+              const clsWoundRate = 0.06 + dRand() * 0.24; // varied 6%..30% per class!
+              for (let t = 0; t < 5; t++) {
+                const hurt = Math.min(g[cls][t], Math.round(g[cls][t] * clsWoundRate));
+                g[cls][t] -= hurt;
+                w[cls][t] += hurt;
+                defWoundedByClass[cls][t] = hurt;
+                woundedCount += hurt;
+              }
+            }
+            updatedCity = { ...updatedCity, army: { ...targetCity.army, garrison: g, wounded: w } };
+          } else {
+            // DEFEAT: All stationed soldiers destroyed, 50% of all Treasury mats lost, random buildings damaged!
+            for (const cls of SOLDIER_CLASS_ORDER) {
+              for (let t = 0; t < 5; t++) {
+                defKilledByClass[cls][t] = targetCity.army.garrison[cls][t] ?? 0;
+              }
+            }
+            updatedCity = {
+              ...updatedCity,
+              army: {
+                ...targetCity.army,
+                garrison: createEmptyArmyState().garrison,
+              },
+            };
+            for (const rk of Object.keys(nextResources) as ResourceKey[]) {
+              nextResources[rk] = Math.floor(nextResources[rk] * 0.5);
+            }
+            const candidates = targetCity.buildings.filter((b) => !b.construction && !b.damaged);
+            const shuffled = [...candidates];
+            let seed = Math.floor(now / 1000) ^ 0x5f3759df;
+            for (let idx = shuffled.length - 1; idx > 0; idx--) {
+              seed = (seed * 1664525 + 1013904223) >>> 0;
+              const j = seed % (idx + 1);
+              [shuffled[idx], shuffled[j]] = [shuffled[j], shuffled[idx]];
+            }
+            const toSmash = Math.min(3, Math.max(1, Math.floor(shuffled.length * 0.4)));
+            const smashedIds = new Set(shuffled.slice(0, toSmash).map((b) => b.id));
+            damagedCount = smashedIds.size;
+            updatedCity = {
+              ...updatedCity,
+              buildings: targetCity.buildings.map((b) =>
+                smashedIds.has(b.id)
+                  ? { ...b, damaged: true, assignedWorkers: 0, repairJob: null }
+                  : b,
+              ),
+            };
+          }
+
+          nextConquest.cities[bw.targetCityId] = updatedCity;
+
+          if (bw.targetCityId === activeId) {
+            nextArmy.garrison = updatedCity.army.garrison;
+            nextArmy.wounded = updatedCity.army.wounded;
+            for (let i = 0; i < nextBuildings.length; i++) {
+              const updated = updatedCity.buildings.find((b) => b.id === nextBuildings[i].id);
+              if (updated) nextBuildings[i] = updated;
+            }
+          }
+
+          const curSeason = getCurrentSeason(state, now).season;
+          const defTerr = nextConquest.territories.find((t) => t.id === bw.targetCityId);
+          const defDisplay = defTerr ? getTerritoryDisplayData(defTerr) : null;
+          nextConquest.warReports = [
+            {
+              id: `bwr-${now}`,
+              kind: 'defense' as const,
+              territoryName: updatedCity.name,
+              victory: weWon,
+              attackerPower: enemyRes.attackerEffective,
+              defenderPower: enemyRes.defenderEffective,
+              soldiersLost: weWon ? 0 : prevStationed,
+              soldiersWounded: woundedCount,
+              buildingsDamaged: damagedCount,
+              resolvedAt: now,
+              attackerCityName: bw.attackerName,
+              attackerRulerName: bw.attackerName,
+              attackerPortrait: bw.attackerPortrait ?? '/assets/portraits/smuggler.jpg',
+              defenderRulerName: defDisplay?.rulerName ?? 'Steward of Dvarholm',
+              defenderPortrait: defDisplay?.rulerPortrait ?? '/assets/portraits/knight.jpg',
+              startedAt: bw.warningEndsAt,
+              durationMs: Math.max(0, bw.battleEndsAt - bw.warningEndsAt),
+              season: curSeason,
+              counterBonusPct: enemyRes.counterBonusPct,
+              siegeBreachPct: enemyRes.siegeBreachPct,
+              fortification: wallDef,
+              sentByClass: targetCity.army.garrison,
+              woundedByClass: defWoundedByClass,
+              killedByClass: defKilledByClass,
+              enemyByClass: bw.enemyArmy,
+              matsLostPct: weWon ? 0 : 50,
+              chronicleNote: pickBattleChronicleQuote(
+                'defense',
+                weWon,
+                {
+                  target: updatedCity.name,
+                  attacker: bw.attackerName,
+                  ruler: bw.attackerName,
+                },
+                now + updatedCity.name.length * 31,
+              ),
+            },
+            ...nextConquest.warReports,
+          ].slice(0, 20);
+        }
+        nextConquest.activeBigWar = null;
+        nextConquest.nextBigWarAt = now + (8 + (Math.floor(now / 1000) % 8)) * 3_600_000;
+      }
+    } else if (
+      ownedCityIds.length >= 2 &&
+      nextConquest.nextBigWarAt !== null &&
+      now >= nextConquest.nextBigWarAt
+    ) {
+      const targetCityId = ownedCityIds[Math.floor(now / 1000) % ownedCityIds.length];
+      const rank = Math.min(12, Math.max(2, ownedCityIds.length * 2));
+      let s = (now % 99991) + 7;
+      const rFn = () => {
+        s = (s * 1664525 + 1013904223) % 4294967296;
+        return s / 4294967296;
+      };
+      // Pick an UNCONQUERED enemy territory from our map as the invader; only use random clan names if ALL 15 are conquered!
+      const unconquered = nextConquest.territories.filter((t) => t.status === 'enemy');
+      const invadingTerr =
+        unconquered.length > 0
+          ? unconquered[Math.floor(now / 1000) % unconquered.length]
+          : null;
+      const invDisplay = invadingTerr ? getTerritoryDisplayData(invadingTerr) : null;
+      nextConquest.activeBigWar = {
+        id: `bigwar-${now}`,
+        targetCityId,
+        attackerName: invadingTerr
+          ? invadingTerr.name
+          : BANDIT_CLANS[Math.floor(now / 1000) % BANDIT_CLANS.length] + ' Legion',
+        attackerPortrait: invDisplay?.rulerPortrait ?? '/assets/portraits/smuggler.jpg',
+        enemyArmy: buildEnemyGarrisonForRank(rank, rFn),
+        phase: 'warning',
+        warningEndsAt: now + 5 * 3_600_000, // 5 hours preparation (paused while offline)
+        battleEndsAt: now + 10 * 3_600_000, // 5 hours live war after preparation
+      };
+    }
+  }
+
   return {
     ...state,
     age: nextAge,
@@ -1260,6 +1745,7 @@ export function simulateElapsed(state: RealmState, now: number): RealmState {
     sickVillagers: nextSick,
     buildings: nextBuildings,
     army: nextArmy,
+    conquest: nextConquest,
     plots: nextPlots,
     husbandry: nextHusbandry,
     artisanal: nextArtisanal,
@@ -2263,6 +2749,17 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
     case 'HEAL_HERO': {
       const hero = (state.heroes ?? []).find((h) => h.id === command.heroId);
       if (!hero) return state;
+      // Cannot heal heroes currently deployed on an expedition/delve or defending a bandit fight!
+      const inExpedition = (state.expeditions ?? []).some(
+        (e) => !e.claimed && e.heroIds.includes(hero.id),
+      );
+      const inBanditFight = (state.pendingRaids ?? []).some(
+        (r) =>
+          !r.resolved &&
+          ((r.defenderHeroIds ?? []).includes(hero.id) ||
+            (r.phase === 'fighting' && r.defenderHeroIds === undefined)),
+      );
+      if (inExpedition || inBanditFight) return state;
       const maxHp = getHeroMaxHp(hero);
       const curHp = hero.hp ?? maxHp;
       if (curHp >= maxHp) return state;
@@ -2732,6 +3229,359 @@ export function applyCommand(state: RealmState, command: GameCommand): RealmStat
           firewood: state.resources.firewood + amt,
           herbs: state.resources.herbs + amt,
         },
+      };
+    }
+
+    // =========================================================
+    // MILESTONE 2: 15-TERRITORY CONQUEST, MULTI-CITY & REPAIRS
+    // =========================================================
+    case 'SEND_CONQUEST_SCOUT': {
+      const conquest = syncActiveCityToConquest(state);
+      if (!conquest || conquest.activeScoutMission) return state;
+      if (!isTerritoryAttackable(conquest, command.targetTerritoryId)) return state;
+      const target = conquest.territories.find((t) => t.id === command.targetTerritoryId);
+      if (!target || target.status !== 'enemy') return state;
+
+      const durs = getScoutMissionDurations(conquest, conquest.activeCityId, target.id);
+      const arriveAt = command.now + durs.outboundMs;
+      const surveyEndsAt = arriveAt + durs.surveyMs;
+      const returnsAt = surveyEndsAt + durs.returnMs;
+      return {
+        ...state,
+        conquest: {
+          ...conquest,
+          activeScoutMission: {
+            id: `scout-${command.now}`,
+            targetTerritoryId: target.id,
+            fromCityId: conquest.activeCityId,
+            startedAt: command.now,
+            arriveAt,
+            surveyEndsAt,
+            returnsAt,
+          },
+        },
+      };
+    }
+
+    case 'LAUNCH_CONQUEST_WAR': {
+      const conquest = syncActiveCityToConquest(state);
+      if (!conquest || conquest.activeConquestWar) return state;
+      if (!isTerritoryAttackable(conquest, command.targetTerritoryId)) return state;
+      const target = conquest.territories.find((t) => t.id === command.targetTerritoryId);
+      if (!target || !target.scouted) return state; // Must complete scouting before attacking!
+
+      // Pull soldiers silently across ALL owned cities (active city first, then others) & record exact origin per city!
+      const cityIds = Object.keys(conquest.cities).sort((a, b) =>
+        a === conquest.activeCityId ? -1 : b === conquest.activeCityId ? 1 : 0,
+      );
+      const nextCities = { ...conquest.cities };
+      const sanitizedSent = createEmptyArmyState().garrison;
+      const sentByCity: Record<string, Record<SoldierClass, TierCounts>> = {};
+      for (const cid of cityIds) {
+        sentByCity[cid] = createEmptyArmyState().garrison;
+      }
+
+      let totalSent = 0;
+      for (const cls of SOLDIER_CLASS_ORDER) {
+        for (let t = 0; t < 5; t++) {
+          let need = Math.max(0, Math.floor(command.sentSoldiers[cls]?.[t] ?? 0));
+          if (need <= 0) continue;
+          let got = 0;
+          for (const cid of cityIds) {
+            if (need <= 0) break;
+            const city = nextCities[cid];
+            const avail = city.army?.garrison?.[cls]?.[t] ?? 0;
+            if (avail <= 0) continue;
+            const take = Math.min(avail, need);
+            const g = { ...city.army.garrison };
+            g[cls] = [...g[cls]] as [number, number, number, number, number];
+            g[cls][t] -= take;
+            nextCities[cid] = { ...city, army: { ...city.army, garrison: g } };
+            sentByCity[cid][cls][t] += take;
+            got += take;
+            need -= take;
+          }
+          if (need > 0) return state; // Requested more than combined owned garrison
+          sanitizedSent[cls][t] = got;
+          totalSent += got;
+        }
+      }
+      if (totalSent <= 0) return state;
+
+      const activeId = conquest.activeCityId;
+      const nextArmy = nextCities[activeId]?.army ?? (state.army ?? createEmptyArmyState());
+      return {
+        ...state,
+        army: nextArmy,
+        conquest: {
+          ...conquest,
+          cities: nextCities,
+          activeConquestWar: {
+            id: `cwar-${command.now}`,
+            targetTerritoryId: target.id,
+            fromCityId: activeId,
+            sentSoldiers: sanitizedSent,
+            sentByCity,
+            attackerMorale: nextArmy.morale,
+            startedAt: command.now,
+            marchEndsAt: command.now + 20 * 60_000, // 20 min march before live siege fighting begins
+            endsAt: command.now + target.warDurationMs, // 5h (small), 6.5h (medium), 8h (large)
+          },
+        },
+      };
+    }
+
+    case 'CANCEL_CONQUEST_WAR': {
+      const conquest = syncActiveCityToConquest(state);
+      if (!conquest || !conquest.activeConquestWar) return state;
+      const war = conquest.activeConquestWar;
+      const originEntries = war.sentByCity
+        ? Object.entries(war.sentByCity)
+        : [[war.fromCityId, war.sentSoldiers] as [string, Record<SoldierClass, TierCounts>]];
+      let nextArmy = state.army ?? createEmptyArmyState();
+      const nextCities = { ...conquest.cities };
+      for (const [originId, originSent] of originEntries) {
+        const originCity = nextCities[originId];
+        if (!originCity) continue;
+        const g = { ...originCity.army.garrison };
+        for (const cls of SOLDIER_CLASS_ORDER) {
+          g[cls] = [...g[cls]] as [number, number, number, number, number];
+          for (let tier = 0; tier < 5; tier++) {
+            g[cls][tier] += originSent[cls]?.[tier] ?? 0;
+          }
+        }
+        const updatedOriginArmy = { ...originCity.army, garrison: g };
+        nextCities[originId] = { ...originCity, army: updatedOriginArmy };
+        if (originId === conquest.activeCityId) {
+          nextArmy = updatedOriginArmy;
+        }
+      }
+      return {
+        ...state,
+        army: nextArmy,
+        conquest: {
+          ...conquest,
+          cities: nextCities,
+          activeConquestWar: null,
+        },
+      };
+    }
+
+    case 'SET_RUIN_CLEARERS': {
+      const conquest = syncActiveCityToConquest(state);
+      if (!conquest) return state;
+      const tIdx = conquest.territories.findIndex((t) => t.id === command.territoryId);
+      const target = tIdx >= 0 ? conquest.territories[tIdx] : null;
+      if (!target || target.status !== 'ruins') return state;
+
+      const curSent = target.ruinsClearJob?.villagersSent ?? 0;
+      const fromCityId = target.ruinsClearJob?.fromCityId ?? conquest.activeCityId;
+      const fromCity = conquest.cities[fromCityId];
+      if (!fromCity) return state;
+
+      const desired = Math.max(0, Math.floor(command.villagersCount));
+      const delta = desired - curSent; // >0 adds workers from active/fromCity, <0 returns workers
+      if (delta === 0) return state;
+
+      const assignedInFrom = fromCity.buildings.reduce(
+        (s, b) => s + b.assignedWorkers + (b.repairJob?.workersAssigned ?? 0),
+        0,
+      );
+      const idleInFrom = Math.max(0, fromCity.population - assignedInFrom);
+      if (delta > 0 && (delta > idleInFrom || fromCity.population - delta < 2)) return state;
+      const fromCap = getPopulationCap(fromCity.buildings);
+      if (delta < 0 && fromCity.population - delta > fromCap) return state;
+
+      const nextFromPop = fromCity.population - delta;
+      const nextTerritories = [...conquest.territories];
+      if (desired === 0) {
+        nextTerritories[tIdx] = { ...target, ruinsClearJob: null };
+      } else {
+        const fullDurMs = Math.max(15, 90 - desired * 8) * 60_000;
+        const prevJob = target.ruinsClearJob;
+        const prevFracDone = prevJob
+          ? Math.max(0, Math.min(0.95, (command.now - prevJob.startedAt) / Math.max(1, prevJob.endsAt - prevJob.startedAt)))
+          : 0;
+        const remMs = Math.max(1000, Math.round(fullDurMs * (1 - prevFracDone)));
+        const adjustedStart = command.now - Math.round(fullDurMs * prevFracDone);
+        nextTerritories[tIdx] = {
+          ...target,
+          ruinsClearJob: {
+            startedAt: adjustedStart,
+            endsAt: command.now + remMs,
+            villagersSent: desired,
+            fromCityId,
+          },
+        };
+      }
+      const nextCities = {
+        ...conquest.cities,
+        [fromCityId]: { ...fromCity, population: nextFromPop },
+      };
+      return {
+        ...state,
+        population: conquest.activeCityId === fromCityId ? nextFromPop : state.population,
+        conquest: { ...conquest, territories: nextTerritories, cities: nextCities },
+      };
+    }
+
+    case 'DISPATCH_RUIN_CLEARERS': {
+      const conquest = syncActiveCityToConquest(state);
+      if (!conquest) return state;
+      const tIdx = conquest.territories.findIndex((t) => t.id === command.territoryId);
+      const target = tIdx >= 0 ? conquest.territories[tIdx] : null;
+      if (!target || target.status !== 'ruins' || target.ruinsClearJob) return state;
+
+      const assigned = getAssignedWorkersTotal(state);
+      const idle = Math.max(0, state.population - assigned);
+      const count = Math.max(2, Math.floor(command.villagersCount));
+      if (count > idle || state.population - count < 2) return state;
+
+      const clearDurationMs = Math.max(15, 90 - count * 8) * 60_000;
+      const nextTerritories = [...conquest.territories];
+      nextTerritories[tIdx] = {
+        ...target,
+        ruinsClearJob: {
+          startedAt: command.now,
+          endsAt: command.now + clearDurationMs,
+          villagersSent: count,
+          fromCityId: conquest.activeCityId,
+        },
+      };
+      const nextPop = state.population - count;
+      return {
+        ...state,
+        population: nextPop,
+        conquest: {
+          ...conquest,
+          territories: nextTerritories,
+          cities: {
+            ...conquest.cities,
+            [conquest.activeCityId]: {
+              ...conquest.cities[conquest.activeCityId],
+              population: nextPop,
+            },
+          },
+        },
+      };
+    }
+
+    case 'SWITCH_CITY': {
+      const conquest = syncActiveCityToConquest(state);
+      if (!conquest) return state;
+      const dest = conquest.cities[command.territoryId];
+      if (!dest || command.territoryId === conquest.activeCityId) return state;
+      return {
+        ...state,
+        buildings: dest.buildings,
+        plots: dest.plots,
+        naturalNodes: dest.naturalNodes,
+        husbandry: dest.husbandry,
+        hearth: dest.hearth,
+        population: dest.population,
+        sickVillagers: dest.sickVillagers,
+        army: dest.army,
+        conquest: {
+          ...conquest,
+          activeCityId: command.territoryId,
+        },
+      };
+    }
+
+    case 'TRANSFER_VILLAGERS': {
+      const conquest = syncActiveCityToConquest(state);
+      if (!conquest || command.fromCityId === command.toCityId) return state;
+      const fromCity = conquest.cities[command.fromCityId];
+      const toCity = conquest.cities[command.toCityId];
+      if (!fromCity || !toCity) return state;
+
+      const fromAssigned = fromCity.buildings.reduce(
+        (s, b) => s + b.assignedWorkers + (b.repairJob?.workersAssigned ?? 0),
+        0,
+      );
+      const fromIdle = Math.max(0, fromCity.population - fromAssigned);
+      const toCap = getPopulationCap(toCity.buildings);
+      const toSpace = Math.max(0, toCap - toCity.population);
+      const moveCount = Math.min(Math.max(1, Math.floor(command.count)), fromIdle, toSpace, Math.max(0, fromCity.population - 2));
+      if (moveCount <= 0) return state;
+
+      const nextFrom = { ...fromCity, population: fromCity.population - moveCount };
+      const nextTo = { ...toCity, population: toCity.population + moveCount };
+      const nextCities = {
+        ...conquest.cities,
+        [command.fromCityId]: nextFrom,
+        [command.toCityId]: nextTo,
+      };
+      const activePop =
+        conquest.activeCityId === command.fromCityId
+          ? nextFrom.population
+          : conquest.activeCityId === command.toCityId
+            ? nextTo.population
+            : state.population;
+      return {
+        ...state,
+        population: activePop,
+        conquest: { ...conquest, cities: nextCities },
+      };
+    }
+
+    case 'START_BIG_WAR_NOW': {
+      const conquest = syncActiveCityToConquest(state);
+      if (!conquest || !conquest.activeBigWar || conquest.activeBigWar.phase !== 'warning') {
+        return state;
+      }
+      const battleDurMs = 5 * 3_600_000; // 5 hours live battle
+      return {
+        ...state,
+        conquest: {
+          ...conquest,
+          activeBigWar: {
+            ...conquest.activeBigWar,
+            phase: 'fighting',
+            warningEndsAt: command.now,
+            battleEndsAt: command.now + battleDurMs,
+          },
+        },
+      };
+    }
+
+    case 'START_BUILDING_REPAIR': {
+      const target = state.buildings.find((b) => b.id === command.buildingId && b.damaged && !b.repairJob);
+      if (!target) return state;
+      const workersNeeded = Math.min(3, Math.max(1, target.level));
+      let assignedTotal = getAssignedWorkersTotal(state);
+      let idle = Math.max(0, state.population - assignedTotal);
+      const pullableWorkers = state.buildings
+        .filter((b) => !b.damaged && !b.repairJob)
+        .reduce((s, b) => s + b.assignedWorkers, 0);
+      if (idle + pullableWorkers < workersNeeded) return state;
+
+      let deficit = Math.max(0, workersNeeded - idle);
+
+      const nextBuildings = state.buildings.map((b) => {
+        if (b.id === target.id) {
+          return {
+            ...b,
+            repairJob: {
+              startedAt: command.now,
+              endsAt: command.now + target.level * 5 * 60_000,
+              workersAssigned: workersNeeded,
+            },
+          };
+        }
+        if (deficit > 0 && !b.damaged && b.assignedWorkers > 0) {
+          const pulled = Math.min(deficit, b.assignedWorkers);
+          deficit -= pulled;
+          assignedTotal -= pulled;
+          idle += pulled;
+          return { ...b, assignedWorkers: b.assignedWorkers - pulled };
+        }
+        return b;
+      });
+
+      return {
+        ...state,
+        buildings: nextBuildings,
       };
     }
 

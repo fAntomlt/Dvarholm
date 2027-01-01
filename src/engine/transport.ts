@@ -1,4 +1,5 @@
 import { createEmptyArmyState } from './army';
+import { createInitialConquestState } from './conquest';
 import {
   applyCommand,
   createInitialState,
@@ -91,6 +92,18 @@ function migrateState(parsed: RealmState): RealmState {
   parsed.availableExpeditions = rawOffers.filter((o) => !activeBiomes.has(o.biome));
   parsed.storedBeams = parsed.storedBeams ?? 0;
   parsed.army = parsed.army ?? createEmptyArmyState();
+  if (!parsed.conquest || !Array.isArray(parsed.conquest.territories) || parsed.conquest.territories.length !== 15) {
+    parsed.conquest = createInitialConquestState(parsed.createdAt || Date.now(), {
+      buildings: parsed.buildings,
+      plots: parsed.plots,
+      naturalNodes: parsed.naturalNodes ?? [],
+      husbandry: parsed.husbandry ?? [],
+      hearth: parsed.hearth,
+      population: parsed.population,
+      sickVillagers: parsed.sickVillagers ?? 0,
+      army: parsed.army,
+    });
+  }
   parsed.nextExpeditionSpawnAt = parsed.nextExpeditionSpawnAt ?? Date.now() + 18 * 60_000;
   parsed.availableDelveIds = Array.isArray(parsed.availableDelveIds)
     ? parsed.availableDelveIds
@@ -141,7 +154,34 @@ export class LocalTransport implements WorldTransport {
       if (!parsed || typeof parsed.version !== 'number' || !Array.isArray(parsed.buildings)) {
         return createInitialState(Date.now());
       }
-      return applyCommand(migrateState(parsed), { type: 'TICK', now: Date.now() });
+      let loaded = migrateState(parsed);
+      const resetKey = 'dvarholm_m2_full_reset_v2';
+      if (loaded.conquest && !window.localStorage.getItem(resetKey)) {
+        if (loaded.conquest.activeConquestWar) {
+          loaded = applyCommand(loaded, { type: 'CANCEL_CONQUEST_WAR' });
+        }
+        if (loaded.conquest) {
+          loaded = {
+            ...loaded,
+            conquest: {
+              ...loaded.conquest,
+              activeScoutMission: null,
+              activeConquestWar: null,
+              activeBigWar: null,
+              nextBigWarAt: null,
+              warReports: [],
+              territories: loaded.conquest.territories.map((t) => ({
+                ...t,
+                scouted: t.status === 'owned' || t.status === 'ruins',
+                scoutedAt: t.status === 'owned' ? Date.now() : null,
+              })),
+            },
+          };
+        }
+        window.localStorage.setItem(resetKey, '1');
+        this.save(loaded);
+      }
+      return applyCommand(loaded, { type: 'TICK', now: Date.now() });
     } catch {
       return createInitialState(Date.now());
     }

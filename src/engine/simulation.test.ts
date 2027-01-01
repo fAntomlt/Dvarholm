@@ -490,4 +490,86 @@ describe('Dvarholm Simulation Core', () => {
     expect(res.victory).toBe(true);
     expect(res.siegeBreachPct).toBe(100);
   });
+
+  it('Milestone 2: 15-territory Conquest, Ruin Clearing, Multi-City Switching, Villager Transfer & Building Repair', () => {
+    const t0 = 1_700_000_000_000;
+    let state = createInitialState(t0);
+    expect(state.conquest?.territories.length).toBe(15);
+
+    // Find an adjacent enemy territory directly bordering our random home territory
+    const home = state.conquest!.territories.find((t) => t.id === state.conquest!.homeTerritoryId)!;
+    const adjEnemyId = home.neighbors[0];
+
+    // Give ourselves a strong diverse army, scout first, then launch a 5h+ conquest war
+    const army = createEmptyArmyState();
+    army.garrison.footmen[3] = 40;
+    army.garrison.pikemen[3] = 35;
+    army.garrison.archers[3] = 35;
+    army.garrison.crossbowmen[3] = 25;
+    army.garrison.cavalry[3] = 30;
+    army.garrison.siege[3] = 15;
+    state.army = army;
+
+    state = applyCommand(state, {
+      type: 'SEND_CONQUEST_SCOUT',
+      targetTerritoryId: adjEnemyId,
+      now: t0,
+    });
+    expect(state.conquest?.activeScoutMission?.targetTerritoryId).toBe(adjEnemyId);
+    // Cannot attack before scouting completes
+    state = applyCommand(state, {
+      type: 'LAUNCH_CONQUEST_WAR',
+      targetTerritoryId: adjEnemyId,
+      sentSoldiers: army.garrison,
+      now: t0,
+    });
+    expect(state.conquest?.activeConquestWar).toBeNull();
+
+    // Fast-forward 1h so scouting completes
+    state = simulateElapsed(state, t0 + 3_600_000);
+    expect(state.conquest!.territories.find((t) => t.id === adjEnemyId)!.scouted).toBe(true);
+
+    const tLaunch = t0 + 3_600_000;
+    state = applyCommand(state, {
+      type: 'LAUNCH_CONQUEST_WAR',
+      targetTerritoryId: adjEnemyId,
+      sentSoldiers: army.garrison,
+      now: tLaunch,
+    });
+    expect(state.conquest?.activeConquestWar?.targetTerritoryId).toBe(adjEnemyId);
+
+    // Fast-forward 9 hours -> war resolves in victory, territory becomes 'ruins', Big Wars unlocked!
+    state = simulateElapsed(state, tLaunch + 9 * 3_600_000);
+    const conqueredTerr = state.conquest!.territories.find((t) => t.id === adjEnemyId)!;
+    expect(conqueredTerr.status).toBe('ruins');
+    expect(state.conquest?.nextBigWarAt).not.toBeNull();
+
+    // Dispatch 4 idle villagers to clear ruins -> fast-forward 2h -> fresh empty city unlocked!
+    state.population = 24;
+    state = applyCommand(state, {
+      type: 'DISPATCH_RUIN_CLEARERS',
+      territoryId: adjEnemyId,
+      villagersCount: 4,
+      now: tLaunch + 9 * 3_600_000,
+    });
+    state = simulateElapsed(state, tLaunch + 11 * 3_600_000);
+    expect(state.conquest!.territories.find((t) => t.id === adjEnemyId)!.status).toBe('owned');
+    expect(state.conquest!.cities[adjEnemyId]).toBeDefined();
+
+    // Switch to the new city & verify fresh Lv.1 Keep
+    state = applyCommand(state, { type: 'SWITCH_CITY', territoryId: adjEnemyId });
+    expect(state.conquest?.activeCityId).toBe(adjEnemyId);
+    expect(state.buildings.length).toBe(1);
+
+    // Verify damaged building restoration pulls workers off working buildings if needed
+    state.buildings[0].damaged = true;
+    state = applyCommand(state, {
+      type: 'START_BUILDING_REPAIR',
+      buildingId: state.buildings[0].id,
+      now: tLaunch + 11 * 3_600_000,
+    });
+    expect(state.buildings[0].repairJob).not.toBeNull();
+    state = simulateElapsed(state, tLaunch + 12 * 3_600_000);
+    expect(state.buildings[0].damaged).toBe(false);
+  });
 });
