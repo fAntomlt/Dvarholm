@@ -41,6 +41,12 @@ export interface BuildingInstance {
   level: number;
   construction: ConstructionJob | null;
   assignedWorkers: number;
+  damaged?: boolean;
+  repairJob?: {
+    startedAt: number;
+    endsAt: number;
+    workersAssigned: number;
+  } | null;
 }
 
 export type CropStage = 'empty' | 'growing' | 'ready' | 'overgrown';
@@ -273,6 +279,137 @@ export interface ArmyState {
   infirmaryHealProgress: number; // fractional healed soldier accumulator
 }
 
+export type TerritoryStatus = 'enemy' | 'ruins' | 'owned';
+
+export type TerritoryBiome = 'highlands' | 'forest' | 'plains' | 'coast' | 'marsh' | 'mountains';
+
+export interface ConquestTerritory {
+  id: string;
+  name: string;
+  polygon: string; // SVG organic atlas contour points on 1000x620 map
+  labelX: number;
+  labelY: number;
+  size: 'small' | 'medium' | 'large';
+  neighbors: string[];
+  status: TerritoryStatus;
+  difficultyRank: number; // 1..14 (hidden maze-solvable progression)
+  fortification: number;
+  warDurationMs: number; // 5h..8h based on territory size
+  enemyGarrison: Record<SoldierClass, TierCounts>;
+  ruinsClearJob?: {
+    startedAt: number;
+    endsAt: number;
+    villagersSent: number;
+    fromCityId: string;
+  } | null;
+  // Atlas presentation & living-world dossier fields
+  color?: string;
+  borderColor?: string;
+  rulerName?: string;
+  rulerTitle?: string;
+  rulerPortrait?: string;
+  biome?: TerritoryBiome;
+  populationEstimate?: number;
+  wealthLevel?: 'Modest' | 'Prosperous' | 'Wealthy' | 'Opulent';
+  tradeGoods?: ResourceKey[];
+  activityStatus?: string;
+  scouted?: boolean;
+  scoutedAt?: number | null;
+}
+
+export interface ActiveScoutMission {
+  id: string;
+  targetTerritoryId: string;
+  fromCityId: string;
+  startedAt: number;
+  arriveAt: number;
+  surveyEndsAt: number;
+  returnsAt: number;
+}
+
+export interface CitySnapshot {
+  territoryId: string;
+  name: string;
+  buildings: BuildingInstance[];
+  plots: CropPlot[];
+  naturalNodes: NaturalNode[];
+  husbandry: HusbandryUnit[];
+  hearth: HearthState;
+  population: number;
+  sickVillagers: number;
+  army: ArmyState;
+}
+
+export interface ActiveConquestWar {
+  id: string;
+  targetTerritoryId: string;
+  fromCityId: string;
+  sentSoldiers: Record<SoldierClass, TierCounts>;
+  sentByCity?: Record<string, Record<SoldierClass, TierCounts>>; // per-city origin for exact casualty/infirmary return
+  attackerMorale: number;
+  startedAt: number;
+  marchEndsAt?: number; // outbound army march phase before live battle begins
+  endsAt: number;
+}
+
+export interface DefensiveBigWar {
+  id: string;
+  targetCityId: string;
+  attackerName: string;
+  attackerPortrait?: string;
+  enemyArmy: Record<SoldierClass, TierCounts>;
+  phase: 'warning' | 'fighting';
+  warningEndsAt: number; // 5h preparation (paused while offline)
+  battleEndsAt: number; // 5h live war after preparation
+}
+
+export interface ConquestWarReport {
+  id: string;
+  kind: 'conquest' | 'defense';
+  territoryName: string;
+  victory: boolean;
+  attackerPower: number;
+  defenderPower: number;
+  soldiersLost: number;
+  soldiersWounded: number;
+  buildingsDamaged?: number;
+  resolvedAt: number;
+  // Extended medieval war chronicle metadata
+  attackerCityName?: string;
+  attackerRulerName?: string;
+  attackerPortrait?: string;
+  defenderRulerName?: string;
+  defenderPortrait?: string;
+  startedAt?: number;
+  durationMs?: number;
+  season?: Season;
+  diversityMult?: number;
+  counterBonusPct?: number;
+  siegeBreachPct?: number;
+  fortification?: number;
+  sentByClass?: Record<SoldierClass, TierCounts>;
+  survivorsByClass?: Record<SoldierClass, TierCounts>;
+  woundedByClass?: Record<SoldierClass, TierCounts>;
+  killedByClass?: Record<SoldierClass, TierCounts>;
+  enemyByClass?: Record<SoldierClass, TierCounts>;
+  chronicleNote?: string;
+  territorySize?: 'small' | 'medium' | 'large';
+  goldLooted?: number;
+  matsLostPct?: number;
+}
+
+export interface ConquestState {
+  homeTerritoryId: string;
+  activeCityId: string;
+  territories: ConquestTerritory[];
+  cities: Record<string, CitySnapshot>;
+  activeScoutMission?: ActiveScoutMission | null;
+  activeConquestWar: ActiveConquestWar | null;
+  activeBigWar: DefensiveBigWar | null;
+  nextBigWarAt: number | null; // null until 1st territory is conquered!
+  warReports: ConquestWarReport[];
+}
+
 export interface RealmState {
   version: number;
   realmName: string;
@@ -318,8 +455,9 @@ export interface RealmState {
   raidHistory?: RaidLogEntry[];
   stewardReturnBuffUntil: number | null;
   lastOfflineSummary: OfflineSummary | null;
-  // Phase 4 Milestone 1: Army, Barracks, Training Grounds & Field Infirmary
+  // Phase 4 Milestone 1 & 2: Army, 15-Territory Conquest Map, Multi-City & Defensive Big Wars
   army?: ArmyState;
+  conquest?: ConquestState;
 }
 
 export interface OfflineSummary {
@@ -421,4 +559,43 @@ export type GameCommand =
   | { type: 'START_SOLDIER_RESEARCH'; soldierClass: SoldierClass; now: number }
   | { type: 'HOLD_ARMY_ATTRACTION'; now: number }
   | { type: 'TREAT_WOUNDED_SOLDIERS'; now: number }
-  | { type: 'GRANT_TEST_RESOURCES'; amount: number };
+  | { type: 'GRANT_TEST_RESOURCES'; amount: number }
+  | {
+      type: 'SEND_CONQUEST_SCOUT';
+      targetTerritoryId: string;
+      now: number;
+    }
+  | {
+      type: 'LAUNCH_CONQUEST_WAR';
+      targetTerritoryId: string;
+      sentSoldiers: Record<SoldierClass, TierCounts>;
+      now: number;
+    }
+  | {
+      type: 'CANCEL_CONQUEST_WAR';
+    }
+  | {
+      type: 'SET_RUIN_CLEARERS';
+      territoryId: string;
+      villagersCount: number;
+      now: number;
+    }
+  | {
+      type: 'DISPATCH_RUIN_CLEARERS';
+      territoryId: string;
+      villagersCount: number;
+      now: number;
+    }
+  | { type: 'SWITCH_CITY'; territoryId: string }
+  | {
+      type: 'TRANSFER_VILLAGERS';
+      fromCityId: string;
+      toCityId: string;
+      count: number;
+    }
+  | {
+      type: 'START_BIG_WAR_NOW';
+      now: number;
+    }
+  | {
+      type: 'START_BUILDING_REPAIR'; buildingId: string; now: number };

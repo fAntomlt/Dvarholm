@@ -236,18 +236,28 @@ export function resolveArmyBattle(
   const lossRate = victory
     ? Math.max(0.08, Math.min(0.48, 0.42 / Math.max(0.8, ratio)))
     : Math.max(0.55, Math.min(0.92, 0.85 - ratio * 0.25));
-  const woundedShare = 0.58; // 58% of casualties survive as wounded for Field Infirmary!
 
   const attackerSurvivors = createEmptyArmyState().garrison;
   const attackerWounded = createEmptyArmyState().wounded;
   let attackerKilled = 0;
 
+  // Deterministic per-battle LCG so each soldier class gets varied, realistic casualties (not all identical 2s & 3s!)
+  let rng = Math.abs(attackerEffective * 31 + defenderEffective * 17 + totalAtkUnits * 13 + 7919) >>> 0;
+  const nextRand = () => {
+    rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+    return rng / 4294967296;
+  };
+
   for (const cls of SOLDIER_CLASS_ORDER) {
+    // Each class rolls its own battle luck factor (0.45x .. 1.6x) & wounded split (42% .. 76%)
+    const clsJitter = 0.45 + nextRand() * 1.15;
+    const clsWoundShare = 0.42 + nextRand() * 0.34;
     for (let t = 0; t < 5; t++) {
       const count = attacker[cls][t];
       if (count <= 0) continue;
-      const casualties = Math.min(count, Math.round(count * lossRate));
-      const wounded = Math.round(casualties * woundedShare);
+      const effRate = Math.max(0.03, Math.min(0.95, lossRate * clsJitter));
+      const casualties = Math.min(count, Math.round(count * effRate));
+      const wounded = Math.min(casualties, Math.round(casualties * clsWoundShare));
       const dead = casualties - wounded;
       attackerSurvivors[cls][t] = count - casualties;
       attackerWounded[cls][t] = wounded;
