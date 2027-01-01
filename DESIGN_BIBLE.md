@@ -56,15 +56,10 @@
 * World events (Court Petitions, Traveling Merchant Caravans) MUST arrive organically on the valley map (a physical NPC walking up to the Keep, a physical Caravan Wagon parking on the road for a timed stay) — never infinite spammable menu tabs.
 * Mini-games (Fishing, Hunting, Dice, Kitchen) MUST feature an illustrated NPC host (Croupier, Cook, Fisher, Hunter), smooth real animations, minimal text with real icons, and progression gear/consumables (upgradeable Rod & Bait for Fishing; upgradeable Bow & Arrows for Hunting) with rarity-scaled difficulty & glow.
 
-## Law 13 — Mandatory Post-Change Verification Gate (All Auditors Before Handover)
-* After **every** feature, rework, or meaningful change — BEFORE presenting it to the user — the agent MUST:
-  1. Compare the changes against **this Rulebook (`DESIGN_BIBLE.md` Laws 1–13)**, the **Master Game Design Plan (`game_design_plan.md`)**, and the **reference games** (*Whiteout Survival*, *Pet City*, *Mano ūkis*, *Forge of Empires*, *Shop Titans*, *Swords & Sandals*).
-  2. Dispatch the changes to **ALL 4 active specialist agents** in parallel:
-     - **Design Standards Auditor** (Rulebook Laws 1–14, `game_design_plan.md`, and reference games)
-     - **Gameplay QA Auditor** (bugs, physics, rAF loops, timers, hitboxes, exploits, save migrations)
-     - **Economy Balance Auditor** (passive/active rates, costs, anti-arbitrage, long-term pacing)
-     - **User Wishes & Request Verifier** (verifies 100% of the user's explicit requests were granted)
-  3. Patch every issue flagged by the auditors and re-run `npm.cmd test` + `npm.cmd run build` until 100% green.
+## Law 13 — Token-Smart Verification Gate (Zero-Token Script + Milestone Auditors)
+* After **every** edit or small polish pass, run the **0-token automated gate** (`npm.cmd run check` — validates Law 3 emoji/pill rules, static asset paths, Vitest unit tests, and TypeScript types).
+* Reserve **LLM specialist auditors** (**Design Standards**, **Gameplay QA**, **User Wishes**, and **Economy Balance** when economy changes) for **end-of-milestone sign-off** (or run only the single relevant auditor for a targeted bug/balance change) rather than spawning all 4 on every minor tweak.
+* Patch every flagged issue and confirm `npm.cmd run check` + `npm.cmd run build` are 100% green before handover.
 
 ## Law 14 — Visual-First, Minimal Text (Mobile & Web Game Standard)
 * Dvarholm is an interactive visual game inspired by mobile & web games (*Whiteout Survival*, *Pet City*, *Mano ūkis*, *Forge of Empires*, *Shop Titans*, *Crusader Kings* event staging).

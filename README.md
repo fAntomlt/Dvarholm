@@ -19,6 +19,8 @@
 - ⚔️ **Active "While You Wait" Loops** — **Master's Forge**, **Royal Court & Tavern**, **Caravan Trading**, **Petitions**, **Wilds** (hunting & fishing), **Frontier Delves**, **Settler Arrivals**, and **World Map Expeditions** feed directly back into passive realm timers.
 - 🛡️ **Heroes, Frontier Delves & Raid Defense** — recruit heroes, equip forged gear (rough → mythic quality), level up with XP, embark on timed World Map expeditions, and defend your estate against AI bandit raids.
 - 🏹 **Army & Garrison** — train six soldier classes (footmen, pikemen, archers, crossbowmen, cavalry, siege) across five tiers, heal the wounded, and march them into battle.
+- 👑 **15-Territory Conquest & Multi-City Realm** — conquer adjacent territories in timed 5–8h wars, clear ruins with villagers into fresh cities, switch between cities, transfer villagers, and share one Treasury.
+- 🔥 **Defensive Big Wars & Siege Repairs** — after your first conquest, enemies launch warned sieges; defeats damage buildings that villagers must repair, all logged in a War Chronicle.
 - 👥 **Settler Families** — welcome arriving families (with feasts or housing) to grow your realm's population toward your housing cap.
 - 🔊 **Procedural Audio (SFX)** — lightweight Web Audio feedback for harvesting, building, upgrading, and UI interactions.
 - 🧪 **Command-Based Engine & Unit Tests** — pure TypeScript simulation behind a serializable `WorldTransport` layer, tested with **Vitest**.
@@ -30,6 +32,7 @@
 ```text
 AgeGame/
 ├── DESIGN_BIBLE.md             # Core design laws & quality standards
+├── PROJECT_STATE.md            # Milestone progress & development handoff guide
 ├── ART_BACKLOG.md              # Art production & asset tracking
 ├── public/assets/
 │   ├── combat/                 # Delve fighters, raiders & bosses
@@ -45,6 +48,8 @@ AgeGame/
 └── src/
     ├── engine/                 # Pure TS simulation, catalog, transport & BFS pathfinding
     │   ├── army.ts
+    │   ├── conquest.ts
+    │   ├── battleQuotes.ts
     │   ├── simulation.ts
     │   ├── simulation.test.ts
     │   ├── pathfinding.ts
@@ -53,7 +58,7 @@ AgeGame/
     │   ├── transport.ts
     │   └── types.ts
     ├── audio/sfx.ts            # Procedural sound effects
-    └── components/             # PixiJS IsometricEstate, BuildMenu, Army, Delves, WorldMap, Settler, Forge, Court, Wilds...
+    └── components/             # PixiJS IsometricEstate, BuildMenu, Army, Conquest, SiegeWar, Delves, WorldMap, Settler, Forge, Court, Wilds...
 ```
 
 ---
@@ -70,7 +75,10 @@ npm run dev
 # 3. Run unit tests
 npm test
 
-# 4. Build for production
+# 4. Run full quality gate (standards check + tests + type-check)
+npm run check
+
+# 5. Build for production
 npm run build
 ```
 
